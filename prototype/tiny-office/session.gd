@@ -67,6 +67,7 @@ func _ready() -> void:
 	multiplayer.connected_to_server.connect(func():
 		if not current_round:
 			view.show_wait("방 정보를 받는 중입니다.")
+		request_room_status.rpc_id(1)
 	)
 	multiplayer.connection_failed.connect(_connection_lost.bind("서버에 접속하지 못했습니다. 주소와 방 키를 확인해 주세요."))
 	multiplayer.server_disconnected.connect(_connection_lost.bind("서버 연결이 끝났습니다."))
@@ -200,15 +201,34 @@ func _peer_left(id: int) -> void:
 
 func _send_room_status() -> void:
 	for id in peer_ids:
-		if phase == Phase.LOBBY:
-			room_status.rpc_id(id, round_id, peer_ids.size(), false)
-		elif phase == Phase.SHIFT_RESULT:
-			show_result.rpc_id(id, round_id, shift_round, true, int(shift_elapsed), completed_tasks)
-		elif id not in seats:
-			if phase == Phase.ROUND_RESULT:
-				show_result.rpc_id(id, round_id, shift_round, false, int(shift_elapsed), completed_tasks)
-			else:
-				room_status.rpc_id(id, round_id, peer_ids.size(), true)
+		_send_room_status_to(id)
+
+# The state a single peer should see right now. A peer that already holds a seat in a running
+# round is left alone, unless it asked for the state itself: then the round is replayed, which is
+# the only way a client that lost the status RPCs sent while it was still connecting recovers.
+func _send_room_status_to(id: int, replay_round := false) -> void:
+	if phase == Phase.LOBBY:
+		room_status.rpc_id(id, round_id, peer_ids.size(), false)
+	elif phase == Phase.SHIFT_RESULT:
+		show_result.rpc_id(id, round_id, shift_round, true, int(shift_elapsed), completed_tasks)
+	elif id not in seats:
+		if phase == Phase.ROUND_RESULT:
+			show_result.rpc_id(id, round_id, shift_round, false, int(shift_elapsed), completed_tasks)
+		else:
+			room_status.rpc_id(id, round_id, peer_ids.size(), true)
+	elif replay_round:
+		begin_round.rpc_id(id, round_id, shift_round, seats.find(id), peer_ids.size())
+
+# Sent once by a client as soon as it is connected, so a status RPC that was dropped while the
+# connection was still being established cannot leave it on the waiting screen for a whole round.
+@rpc("any_peer", "call_remote", "reliable")
+func request_room_status() -> void:
+	if not server_mode:
+		return
+	var sender := multiplayer.get_remote_sender_id()
+	if sender not in peer_ids:
+		return
+	_send_room_status_to(sender, true)
 
 func leave_room() -> void:
 	_connection_lost("연결을 종료했습니다.")
