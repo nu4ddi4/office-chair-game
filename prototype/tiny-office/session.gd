@@ -14,6 +14,8 @@ const INTERMISSION_SECONDS = 5.0
 
 enum Phase { LOBBY, PLAYING, ROUND_RESULT, SHIFT_RESULT }
 
+signal round_finished(number: int, final: bool, total: int)
+
 var server_mode = false
 var office: Node3D
 var view: CanvasLayer
@@ -312,6 +314,7 @@ func show_result(id: int, number: int, final: bool, seconds: int, total: int) ->
 	current_round = false
 	_clear_runners()
 	view.show_result(number, final, seconds, total)
+	round_finished.emit(number, final, total)
 
 @rpc("any_peer", "call_remote", "reliable")
 func interact(id: int, throwing: bool, aim: Vector3) -> void:
