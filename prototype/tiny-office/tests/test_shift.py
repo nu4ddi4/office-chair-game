@@ -44,6 +44,16 @@ def wait_for(process, log, marker):
     raise RuntimeError(f"Missing {marker} in {log.name}")
 
 
+def saved_connection(root, name, port, key):
+    """The client keeps the room it joined in user://client.cfg."""
+    path = root / name / "TinyOfficePrototype" / "client.cfg"
+    if not path.exists():
+        raise RuntimeError(f"{name} did not remember its connection ({path})")
+    text = path.read_text(encoding="utf-8")
+    if f"1_port={port}" not in text or f'1_key="{key}"' not in text:
+        raise RuntimeError(f"{name} saved unexpected connection settings:\n{text}")
+
+
 def scenario(godot, root, role):
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
         probe.bind(("127.0.0.1", 0))
@@ -70,6 +80,7 @@ def scenario(godot, root, role):
                 raise RuntimeError("Partner failed")
         if primary.wait(timeout=55) != 0:
             raise RuntimeError("Primary client failed")
+        saved_connection(root, "primary", port, key)
         logs = [path.read_text() for path in root.glob("*.log")]
         if any("ERROR:" in log for log in logs):
             raise RuntimeError("Godot reported an error")

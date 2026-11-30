@@ -4,6 +4,7 @@ const Office = preload("res://office.gd")
 const Runner = preload("res://runner.gd")
 const Run = preload("res://run.gd")
 const View = preload("res://view.gd")
+const ConnectHistory = preload("res://connect_history.gd")
 const PROTOCOL = "tiny-office-2"
 const DEFAULT_PORT = 30820
 const INPUT_CHANNEL = 1
@@ -50,6 +51,8 @@ var remote_position = Vector3.ZERO
 var remote_direction = Vector2.ZERO
 var remote_visible := false
 var suppress_input = false
+var client_history
+var pending_connect: Dictionary = {}
 
 func _ready() -> void:
 	server_mode = OS.has_feature("dedicated_server") or "--server" in OS.get_cmdline_user_args()
@@ -63,6 +66,7 @@ func _ready() -> void:
 		_open_server()
 		return
 	_install_controls()
+	client_history = ConnectHistory.new()
 	view = View.new()
 	add_child(view)
 	view.configure(self)
@@ -138,6 +142,7 @@ func connect_room(address: String, port: int, key: String) -> void:
 	if err != OK:
 		view.show_connect("연결을 시작할 수 없습니다. " + error_string(err))
 		return
+	pending_connect = {"address": address, "port": port, "key": key}
 	multiplayer.multiplayer_peer = endpoint
 	view.show_wait("서버에 연결하는 중입니다.")
 
@@ -235,6 +240,14 @@ func request_room_status() -> void:
 func leave_room() -> void:
 	_connection_lost("연결을 종료했습니다.")
 
+## A server only answers a connection it accepted, so that is when the room
+## joins the recent list. Failed attempts are left out.
+func _remember_connection() -> void:
+	if server_mode or client_history == null or pending_connect.is_empty():
+		return
+	client_history.remember(str(pending_connect["address"]), int(pending_connect["port"]), str(pending_connect["key"]))
+	pending_connect.clear()
+
 func _close_connection() -> void:
 	var connection = multiplayer.multiplayer_peer
 	if connection != null:
@@ -246,6 +259,7 @@ func _connection_lost(message: String) -> void:
 	room_key = ""
 	current_round = false
 	suppress_input = false
+	pending_connect.clear()
 	_clear_runners()
 	view.show_connect(message)
 
@@ -302,6 +316,7 @@ func _clear_runners() -> void:
 
 @rpc("authority", "call_remote", "reliable")
 func room_status(generation: int, participants: int, late: bool) -> void:
+	_remember_connection()
 	round_id = generation
 	current_round = false
 	_clear_runners()
@@ -309,6 +324,7 @@ func room_status(generation: int, participants: int, late: bool) -> void:
 
 @rpc("authority", "call_remote", "reliable")
 func begin_round(id: int, number: int, assignment: int, participants: int) -> void:
+	_remember_connection()
 	round_id = id
 	shift_round = number
 	slot = assignment
