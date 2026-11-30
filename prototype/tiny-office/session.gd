@@ -12,6 +12,8 @@ const STATE_CHANNEL = 2
 const MAX_BUFFER = 48
 const SHIFT_ROUNDS = 3
 const INTERMISSION_SECONDS = 5.0
+const TASK_NAMES = ["USB", "서류"]
+const FALL_LINE = 0.72
 
 enum Phase { LOBBY, PLAYING, ROUND_RESULT, SHIFT_RESULT }
 
@@ -36,6 +38,12 @@ var longest_step_usec = 0
 var slot = -1
 var round_id = 0
 var current_round = false
+var seen_complete: Array = [false, false]
+var seen_hold := -1
+var seen_present := false
+var had_coworker := false
+var seen_rescued := 0
+var seen_fall := false
 var server_frame = 0
 var incoming: Array = [{}, {}]
 var input_age = [0.0, 0.0]
@@ -331,8 +339,17 @@ func begin_round(id: int, number: int, assignment: int, participants: int) -> vo
 	seq = 0
 	jump_count = 0
 	suppress_input = false
-	camera_yaw = 0.0
-	camera_pitch = -0.18
+	# The first round of a shift starts facing the desk; later rounds keep the view the player
+	# already had, so the camera does not snap away between rounds.
+	if number <= 1:
+		camera_yaw = 0.0
+		camera_pitch = -0.18
+	seen_complete = [false, false]
+	seen_hold = -1
+	seen_present = participants == 2
+	had_coworker = participants == 2
+	seen_rescued = 0
+	seen_fall = false
 	_spawn_runners(true)
 	for i in range(office.props.size()):
 		office.props[i].transform = Transform3D(Basis.IDENTITY, Office.SPAWNS[(number - 1) % Office.SPAWNS.size()][i])
@@ -343,6 +360,7 @@ func begin_round(id: int, number: int, assignment: int, participants: int) -> vo
 	view.show_play()
 	view.update_round(shift_round, [false, false], -1, 0, first_person)
 	view.reset_camera(runners[slot].position)
+	view.play_sound("start")
 
 @rpc("authority", "call_remote", "reliable")
 func show_result(id: int, number: int, final: bool, seconds: int, total: int) -> void:
@@ -435,6 +453,7 @@ func _server_step(delta: float) -> void:
 		var shared: Array = run.snapshot()
 		shared.append(seats.map(func(id): return id != 0))
 		shared.append(int(shift_elapsed))
+		shared.append(run.rescued)
 		for id in seats:
 			if id != 0:
 				state.rpc_id(id, round_id, bodies, shared)
@@ -498,7 +517,10 @@ func _held_prop() -> int:
 	return -1 if latest_state.is_empty() else latest_state[2].find(slot)
 
 func _process(delta: float) -> void:
-	if server_mode or not current_round:
+	if server_mode:
+		return
+	view.tick(delta)
+	if not current_round:
 		return
 	var actor = runners[slot]
 	var remote = runners[1 - slot]
@@ -509,6 +531,7 @@ func _process(delta: float) -> void:
 	actor.animate_runner(actor.direction, delta, not first_person)
 	remote.animate_runner(remote_direction, delta, remote_visible)
 	view.follow(actor.position, camera_yaw, camera_pitch, first_person, delta)
+	_check_fall(actor)
 	if latest_state.is_empty():
 		return
 	for i in range(office.props.size()):
@@ -518,7 +541,57 @@ func _process(delta: float) -> void:
 			prop.transform = target
 		else:
 			prop.transform = prop.transform.interpolate_with(target, 1.0 - exp(-delta * 22.0))
-	view.update_round(shift_round, latest_state[0], _held_prop(), latest_state[4], first_person)
+	_detect_feedback()
+	view.update_round(shift_round, latest_state[0], _held_prop(), latest_state[4], first_person, _coworker_state())
+
+## What the HUD says about the other worker: still connected, and what they are carrying.
+func _coworker_state() -> Dictionary:
+	var other: int = 1 - slot
+	if latest_state.is_empty():
+		return {"present": remote_visible, "holding": -1, "had": had_coworker}
+	return {"present": bool(latest_state[3][other]), "holding": int(latest_state[2].find(other)), "had": had_coworker}
+
+## Turns state changes into a line of text and a cue, so nothing important happens in silence.
+func _detect_feedback() -> void:
+	if latest_state.is_empty():
+		return
+	var complete: Array = latest_state[0]
+	var done := 0
+	for i in range(mini(complete.size(), TASK_NAMES.size())):
+		if complete[i]:
+			done += 1
+		if complete[i] and not seen_complete[i]:
+			view.play_sound("deliver")
+			view.notify("%s 완료 · %d/2" % [TASK_NAMES[i], done])
+	seen_complete = complete.duplicate()
+	var held := _held_prop()
+	if held != seen_hold:
+		if held >= 0:
+			view.notify(TASK_NAMES[held] + "를 들었습니다")
+			view.play_sound("pickup")
+		elif seen_hold >= 0:
+			view.play_sound("drop")
+		seen_hold = held
+	var coworker := _coworker_state()
+	if bool(coworker["present"]):
+		had_coworker = true
+	if bool(coworker["present"]) != seen_present:
+		seen_present = bool(coworker["present"])
+		view.notify("동료가 합류했습니다" if seen_present else "동료 연결이 끊겼습니다 · 혼자 마무리합니다")
+		view.play_sound("join" if seen_present else "leave")
+	if latest_state.size() > 5 and int(latest_state[5]) != seen_rescued:
+		seen_rescued = int(latest_state[5])
+		view.notify("막힌 물건을 시작 위치로 돌려놓았습니다")
+		view.play_sound("fall")
+
+## A worker who slides off the desk is silently put back at the start; say so instead.
+func _check_fall(actor) -> void:
+	if actor.position.y < FALL_LINE:
+		seen_fall = true
+	elif seen_fall and actor.position.y > Office.DESK_TOP:
+		seen_fall = false
+		view.notify("책상 아래로 떨어졌습니다 · 시작 위치로 돌아왔습니다")
+		view.play_sound("fall")
 
 func _unhandled_input(event: InputEvent) -> void:
 	if server_mode or not current_round:
@@ -527,13 +600,28 @@ func _unhandled_input(event: InputEvent) -> void:
 		suppress_input = not suppress_input
 		view.show_pause(suppress_input)
 		return
-	if suppress_input or Input.mouse_mode != Input.MOUSE_MODE_CAPTURED:
+	if suppress_input:
+		return
+	# A window that lost focus drops the captured mouse; without this the view could not be
+	# turned again and no click would register.
+	if Input.mouse_mode != Input.MOUSE_MODE_CAPTURED:
+		if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
+			view.show_play()
 		return
 	if event is InputEventMouseMotion:
 		camera_yaw -= event.relative.x * 0.003
 		camera_pitch = clampf(camera_pitch - event.relative.y * 0.003, -1.23, 0.95)
 	elif event.is_action_pressed("grip"):
-		interact.rpc_id(1, round_id, false, Vector3.ZERO)
+		interact.rpc_id(1, round_id, false, _look_direction())
 	elif event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
-		var aim := Basis.from_euler(Vector3(camera_pitch, camera_yaw, 0), EULER_ORDER_YXZ) * Vector3.FORWARD
-		interact.rpc_id(1, round_id, true, aim)
+		interact.rpc_id(1, round_id, true, _throw_direction())
+
+## Horizontal view direction, so a dropped object lands where the player is looking rather than
+## where they last walked.
+func _look_direction() -> Vector3:
+	var forward := Basis.from_euler(Vector3(0, camera_yaw, 0), EULER_ORDER_YXZ) * Vector3.FORWARD
+	return Vector3(forward.x, 0, forward.z).normalized()
+
+## The view direction including the camera pitch, so a throw keeps its arc.
+func _throw_direction() -> Vector3:
+	return Basis.from_euler(Vector3(camera_pitch, camera_yaw, 0), EULER_ORDER_YXZ) * Vector3.FORWARD

@@ -4,6 +4,10 @@ const Desk = preload("res://office.gd")
 const REACH = 0.21
 const DROP_HEIGHT = Desk.DESK_TOP - 0.12
 const GOAL_RADII = [0.075, 0.112]
+## A free object resting above the desk surface (on top of the monitor, for example) is out of
+## reach; after this long it goes back to its start so the round cannot stall.
+const STUCK_TOP = 0.867
+const STUCK_SECONDS = 2.5
 
 var office: Node3D
 var players: Array
@@ -12,6 +16,8 @@ var complete: Array[bool] = [false, false]
 var holders: Array[int] = [-1, -1]
 var goals := [0.0, 0.0]
 var facing := [Vector3.FORWARD, Vector3.FORWARD]
+var stuck := [0.0, 0.0]
+var rescued := 0
 
 func reset(round_number: int) -> void:
 	layout = (round_number - 1) % Desk.SPAWNS.size()
@@ -19,13 +25,25 @@ func reset(round_number: int) -> void:
 	holders.assign([-1, -1])
 	goals = [0.0, 0.0]
 	facing = [Vector3.FORWARD, Vector3.FORWARD]
+	stuck = [0.0, 0.0]
+	rescued = 0
 	for i in range(office.props.size()):
 		_place(i, Desk.SPAWNS[layout][i], false)
 
 func interact(seat: int, throwing: bool, aim: Vector3) -> void:
 	var held := holders.find(seat)
 	if held >= 0:
-		_drop(held, aim.normalized() * 1.45 + Vector3.UP * 0.32 if throwing else Vector3.ZERO)
+		# A drop follows the way the player is looking; without an aim the last walking
+		# direction is kept, so an older client or a scripted input behaves as before.
+		if Vector2(aim.x, aim.z).length_squared() > 0.0001:
+			facing[seat] = Vector3(aim.x, 0, aim.z).normalized()
+		if throwing:
+			_drop(held, aim.normalized() * 1.45 + Vector3.UP * 0.32)
+		else:
+			# Move the object to the hand spot the new facing gives before letting it fall, so
+			# the mouse aim decides where it lands rather than the direction last walked.
+			office.props[held].position = players[seat].position + Vector3.UP * 0.065 + facing[seat] * 0.105
+			_drop(held, Vector3.ZERO)
 	elif not throwing:
 		var target := _near_prop(seat)
 		if target >= 0:
@@ -53,7 +71,17 @@ func tick(delta: float) -> void:
 		if prop.position.y < DROP_HEIGHT:
 			_place(i, Desk.SPAWNS[layout][i], false)
 			goals[i] = 0.0
+			stuck[i] = 0.0
 			continue
+		if prop.position.y > STUCK_TOP:
+			stuck[i] += delta
+			if stuck[i] >= STUCK_SECONDS:
+				_place(i, Desk.SPAWNS[layout][i], false)
+				goals[i] = 0.0
+				stuck[i] = 0.0
+				rescued += 1
+			continue
+		stuck[i] = 0.0
 		var goal: Vector3 = Desk.DESTINATIONS[i]
 		var offset := prop.position - goal
 		if Vector2(offset.x, offset.z).length() <= GOAL_RADII[i] and absf(offset.y) < 0.045 and prop.linear_velocity.length() < 0.20:
