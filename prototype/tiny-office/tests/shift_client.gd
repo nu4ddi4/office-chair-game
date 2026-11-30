@@ -34,7 +34,9 @@ func _test() -> void:
 		quit()
 		return
 	if role == "coworker":
-		if not await _until(func(): return game.view.screen == "lobby", "two-player lobby"):
+		var results: Array = []
+		game.round_finished.connect(func(number, final, total): results.append([number, final, total]))
+		if not await _until(func(): return game.view.screen == "lobby", "two-player lobby", 25000):
 			return
 		for number in range(1, 4):
 			if not await _until(func(): return game.current_round and game.shift_round == number and _ready_state(), "co-op round start"):
@@ -43,8 +45,11 @@ func _test() -> void:
 			commands.clear()
 			if not await _deliver(1):
 				return
-			if not await _until(func(): return not game.current_round, "co-op round result", 18000):
+			if not await _until(func(): return results.any(func(entry): return entry[0] == number), "co-op round result %d" % number, 18000):
 				return
+		if results.map(func(entry): return entry[2]) != [2, 4, 6]:
+			_fail("Incorrect co-op result totals %s" % [results])
+			return
 		print("SHIFT_TEST passed coworker")
 		quit()
 		return
