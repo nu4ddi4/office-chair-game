@@ -60,6 +60,22 @@ def scenario(godot, root, role):
         partner_log = root / "partner.log"
         server = launch(stack, base + ["--", "--server", "--config", str(config)], server_log)
         wait_for(server, server_log, "TINY_OFFICE_READY")
+        if role == "seat_two":
+            # The first worker starts alone, a second worker joins late, and the
+            # first one leaves at the start of round two. The late worker has to
+            # keep seat one for round three.
+            first = launch(stack, client + ["first"], primary_log)
+            wait_for(first, primary_log, "SHIFT_TEST solo_round")
+            second = launch(stack, client + ["seat_two"], partner_log)
+            if second.wait(timeout=60) != 0:
+                raise RuntimeError("Seat two client failed")
+            if first.wait(timeout=60) != 0:
+                raise RuntimeError("First client failed")
+            logs = [path.read_text() for path in root.glob("*.log")]
+            if any("ERROR:" in log for log in logs):
+                raise RuntimeError("Godot reported an error")
+            print(partner_log.read_text().strip())
+            return
         primary = launch(stack, client + [role], primary_log)
         if role != "solo":
             if role == "primary":
@@ -80,7 +96,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--godot", default="godot")
     args = parser.parse_args()
-    for role in ("solo", "primary", "duo"):
+    for role in ("solo", "primary", "duo", "seat_two"):
         with tempfile.TemporaryDirectory(prefix="small-business-shift-") as temp:
             root = Path(temp)
             try:

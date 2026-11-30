@@ -73,4 +73,12 @@ Windows 클라이언트만 만들려면 `--target windows`, Debian 패키지를 
 python3 prototype/tiny-office/tests/test_shift.py --godot /path/to/godot
 ```
 
-루프백의 임시 ENet 서버와 실제 헤드리스 클라이언트로 1인·2인 접속, 세 판 진행, 중간 합류와 이탈, 새 근무조 초기화를 확인합니다.
+루프백의 임시 ENet 서버와 실제 헤드리스 클라이언트로 1인·2인 접속, 세 판 진행, 중간 합류와 이탈, 첫 참가자가 나간 뒤 남은 참가자의 좌석 유지, 새 근무조 초기화를 확인합니다.
+
+## 표식·점프·좌석 회귀 검사
+
+```sh
+python3 prototype/tiny-office/tests/test_gameplay.py --godot /path/to/godot
+```
+
+파란·노란 표식 그림과 판정 영역이 같은지(모서리·긴 끝), 책상 가장자리에서 한 틱 늦게 누른 점프(코요테 타임)와 착지 전에 누른 점프(점프 버퍼), 참가자가 나가도 남은 사람의 좌석 번호가 바뀌지 않는지를 네트워크 없이 헤드리스로 확인합니다.

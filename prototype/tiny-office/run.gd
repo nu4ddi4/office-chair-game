@@ -3,7 +3,8 @@ extends RefCounted
 const Desk = preload("res://office.gd")
 const REACH = 0.21
 const DROP_HEIGHT = Desk.DESK_TOP - 0.12
-const GOAL_RADII = [0.075, 0.112]
+const GOAL_TOLERANCE_Y = 0.045
+const GOAL_REST_SPEED = 0.20
 
 var office: Node3D
 var players: Array
@@ -56,7 +57,8 @@ func tick(delta: float) -> void:
 			continue
 		var goal: Vector3 = Desk.DESTINATIONS[i]
 		var offset := prop.position - goal
-		if Vector2(offset.x, offset.z).length() <= GOAL_RADII[i] and absf(offset.y) < 0.045 and prop.linear_velocity.length() < 0.20:
+		var half := Desk.goal_half_extents(i)
+		if absf(offset.x) <= half.x and absf(offset.z) <= half.y and absf(offset.y) < GOAL_TOLERANCE_Y and prop.linear_velocity.length() < GOAL_REST_SPEED:
 			goals[i] += delta
 			if goals[i] >= 0.15:
 				complete[i] = true
