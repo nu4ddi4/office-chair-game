@@ -4,6 +4,8 @@ const SPEED = 0.88
 const GRAVITY = 6.5
 const JUMP_SPEED = 1.45
 const HEIGHT = 0.12
+const COYOTE_SECONDS = 0.09
+const JUMP_BUFFER_SECONDS = 0.10
 
 var direction = Vector2.ZERO
 var jumps = 0
@@ -13,6 +15,8 @@ var leg_left: Node3D
 var leg_right: Node3D
 var walk_cycle = 0.0
 var grounded = false
+var coyote = 0.0
+var jump_buffer = 0.0
 
 func configure(slot: int, visible_runner: bool) -> void:
 	collision_layer = 0
@@ -58,8 +62,15 @@ func move_input(axis: Vector2, jump: bool, delta: float, slow: bool) -> void:
 	var speed = SPEED * (0.45 if slow else 1.0)
 	velocity.x = axis.x * speed
 	velocity.z = axis.y * speed
-	if jump and grounded:
+	if grounded and velocity.y <= 0.0:
+		coyote = COYOTE_SECONDS
+	else:
+		coyote = maxf(coyote - delta, 0.0)
+	jump_buffer = JUMP_BUFFER_SECONDS if jump else maxf(jump_buffer - delta, 0.0)
+	if jump_buffer > 0.0 and coyote > 0.0:
 		velocity.y = JUMP_SPEED
+		jump_buffer = 0.0
+		coyote = 0.0
 	elif not grounded:
 		velocity.y -= GRAVITY * delta
 	else:

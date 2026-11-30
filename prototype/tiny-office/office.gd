@@ -7,6 +7,7 @@ const SPAWNS = [
 	[Vector3(0.65, 0.85, 0.22), Vector3(-0.65, 0.85, -0.04)],
 ]
 const DESTINATIONS = [Vector3(0.57, 0.818, -0.31), Vector3(-0.48, 0.817, -0.32)]
+const GOAL_MARKERS = [Vector3(0.15, 0.008, 0.13), Vector3(0.25, 0.008, 0.19)]
 const SIZES = [Vector3(0.073, 0.018, 0.036), Vector3(0.13, 0.022, 0.095)]
 const COLORS = [Color("#256ea7"), Color("#f4df89")]
 
@@ -17,8 +18,8 @@ func build(graphics: bool) -> void:
 	_solid(Vector3(0.61, 0.92, -0.48), Vector3(0.39, 0.24, 0.10), Color("#364b4c"), graphics)
 	if graphics:
 		_box(self, Vector3(0.61, 0.95, -0.426), Vector3(0.32, 0.14, 0.008), Color("#89cabe"))
-		_box(self, DESTINATIONS[0] - Vector3.UP * 0.014, Vector3(0.15, 0.008, 0.13), COLORS[0])
-		_box(self, DESTINATIONS[1] - Vector3.UP * 0.014, Vector3(0.25, 0.008, 0.19), COLORS[1])
+		_box(self, DESTINATIONS[0] - Vector3.UP * 0.014, GOAL_MARKERS[0], COLORS[0])
+		_box(self, DESTINATIONS[1] - Vector3.UP * 0.014, GOAL_MARKERS[1], COLORS[1])
 		_box(self, Vector3(0, -0.02, 0), Vector3(10, 0.04, 8), Color("#827a69"))
 		var light = DirectionalLight3D.new()
 		light.rotation_degrees = Vector3(-57, -30, 0)
@@ -51,6 +52,12 @@ func build(graphics: bool) -> void:
 		add_child(prop)
 		props.append(prop)
 		prop.position = SPAWNS[0][i]
+
+## Footprint of the drawn destination marker, so the goal check and the picture
+## always cover the same rectangle.
+static func goal_half_extents(index: int) -> Vector2:
+	var marker: Vector3 = GOAL_MARKERS[index]
+	return Vector2(marker.x, marker.z) * 0.5
 
 func _solid(at: Vector3, size: Vector3, color: Color, graphics: bool) -> void:
 	var body = StaticBody3D.new()

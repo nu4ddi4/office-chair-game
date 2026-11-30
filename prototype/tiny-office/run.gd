@@ -3,11 +3,12 @@ extends RefCounted
 const Desk = preload("res://office.gd")
 const REACH = 0.21
 const DROP_HEIGHT = Desk.DESK_TOP - 0.12
-const GOAL_RADII = [0.075, 0.112]
 ## A free object resting above the desk surface (on top of the monitor, for example) is out of
 ## reach; after this long it goes back to its start so the round cannot stall.
 const STUCK_TOP = 0.867
 const STUCK_SECONDS = 2.5
+const GOAL_TOLERANCE_Y = 0.045
+const GOAL_REST_SPEED = 0.20
 
 var office: Node3D
 var players: Array
@@ -84,7 +85,8 @@ func tick(delta: float) -> void:
 		stuck[i] = 0.0
 		var goal: Vector3 = Desk.DESTINATIONS[i]
 		var offset := prop.position - goal
-		if Vector2(offset.x, offset.z).length() <= GOAL_RADII[i] and absf(offset.y) < 0.045 and prop.linear_velocity.length() < 0.20:
+		var half := Desk.goal_half_extents(i)
+		if absf(offset.x) <= half.x and absf(offset.z) <= half.y and absf(offset.y) < GOAL_TOLERANCE_Y and prop.linear_velocity.length() < GOAL_REST_SPEED:
 			goals[i] += delta
 			if goals[i] >= 0.15:
 				complete[i] = true

@@ -19,6 +19,52 @@ func _test() -> void:
 	root.add_child(game)
 	game.set_physics_process(false)
 	game.connect_room("127.0.0.1", int(arguments[0]), arguments[1])
+	if role == "first":
+		if not await _until(func(): return game.view.screen == "lobby", "seat zero lobby"):
+			return
+		game.request_shift.rpc_id(1, game.round_id)
+		if not await _until(func(): return game.current_round and game.shift_round == 1 and _ready_state(), "seat zero round start"):
+			return
+		sequence = 0
+		commands.clear()
+		print("SHIFT_TEST solo_round")
+		if not await _deliver(0):
+			return
+		if not await _deliver(1):
+			return
+		if not await _until(func(): return not game.current_round, "seat zero round result", 18000):
+			return
+		if not await _until(func(): return game.current_round and game.shift_round == 2 and _ready_state() and _shared()[3][1], "second worker seated in round two", 22000):
+			return
+		game.leave_room()
+		await create_timer(0.3).timeout
+		quit()
+		return
+	if role == "seat_two":
+		if not await _until(func(): return game.current_round and game.shift_round == 2 and _ready_state(), "late join into round two", 25000):
+			return
+		if game.slot != 1:
+			_fail("Late joiner was not seated in seat one: slot=%d" % int(game.slot))
+			return
+		sequence = 0
+		commands.clear()
+		if not await _deliver(0):
+			return
+		if not await _deliver(1):
+			return
+		if not await _until(func(): return not game.current_round, "round two result", 18000):
+			return
+		if not await _until(func(): return game.current_round and game.shift_round == 3 and _ready_state(), "round three start", 22000):
+			return
+		if game.slot != 1:
+			_fail("Seat changed from 1 to %d after the first worker left" % int(game.slot))
+			return
+		if _shared()[3] != [false, true]:
+			_fail("Seats after the first worker left: %s" % str(_shared()[3]))
+			return
+		print("SHIFT_TEST passed seat_two")
+		quit()
+		return
 	if role == "partner":
 		if not await _until(func(): return game.view.screen == "waiting_round", "late join"):
 			return

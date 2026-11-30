@@ -288,18 +288,35 @@ func _start_server_round() -> void:
 	server_frame = 0
 	longest_step_usec = 0
 	phase = Phase.PLAYING
-	seats = [0, 0]
+	seats = _assign_seats()
 	incoming = [{}, {}]
 	input_age = [0.0, 0.0]
-	for i in range(peer_ids.size()):
-		seats[i] = peer_ids[i]
 	_spawn_runners(false)
 	run = Run.new()
 	run.office = office
 	run.players = runners
 	run.reset(shift_round)
-	for i in range(peer_ids.size()):
-		begin_round.rpc_id(seats[i], round_id, shift_round, i, peer_ids.size())
+	var participants := 0
+	for peer in seats:
+		if peer != 0:
+			participants += 1
+	for i in range(seats.size()):
+		if seats[i] != 0:
+			begin_round.rpc_id(seats[i], round_id, shift_round, i, participants)
+
+func _assign_seats() -> Array:
+	var assigned := [0, 0]
+	for i in range(assigned.size()):
+		if seats[i] != 0 and seats[i] in peer_ids:
+			assigned[i] = seats[i]
+	for peer in peer_ids:
+		if peer in assigned:
+			continue
+		var free := assigned.find(0)
+		if free < 0:
+			break
+		assigned[free] = peer
+	return assigned
 
 func _spawn_runners(graphics: bool) -> void:
 	_clear_runners()
