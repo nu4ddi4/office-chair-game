@@ -6,6 +6,7 @@ const ACCENT = Color("#22665d")
 const MUTED = Color("#4c6159")
 const DARK_GLASS = Color(0.084, 0.151, 0.14, 0.93)
 const LIGHT_TEXT = Color("#faf4df")
+const Audio = preload("res://audio.gd")
 
 var session: Node3D
 var camera: Camera3D
@@ -15,11 +16,19 @@ var overlay: Control
 var sheet: PanelContainer
 var form: VBoxContainer
 var hud: Control
+var hud_card: PanelContainer
 var stage_label: Label
 var clock_label: Label
 var objective: Label
+var coworker_label: Label
 var current_help: Label
 var feedback: Label
+var toast: Label
+var toast_left := 0.0
+var countdown_label: Label
+var countdown_left := 0.0
+var audio
+var tasks_complete: Array = [false, false]
 var address = "127.0.0.1"
 var port = "30820"
 var room = ""
@@ -40,6 +49,8 @@ func configure(owner_node: Node3D) -> void:
 	root.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	root.theme = _theme()
 	_build_hud()
+	audio = Audio.new()
+	session.add_child(audio)
 	overlay = Control.new()
 	root.add_child(overlay)
 	overlay.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
@@ -122,6 +133,8 @@ func _clear_form() -> void:
 	for child in form.get_children():
 		form.remove_child(child)
 		child.queue_free()
+	countdown_label = null
+	countdown_left = 0.0
 	overlay.show()
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 
@@ -177,10 +190,19 @@ func show_result(number: int, final: bool, seconds: int, total: int) -> void:
 	_label(form, "퇴근" if final else "근무 %d/3 완료" % number, 39)
 	_label(form, "완료한 업무 %d개 · 근무 시간 %s" % [total, _time(seconds)], 17, MUTED)
 	if final:
+		play_sound("shift")
 		_button(form, "새 근무조 시작", func(): session.request_shift.rpc_id(1, session.round_id))
 	else:
-		_label(form, "잠시 후 다음 판을 시작합니다.", 16, MUTED)
+		play_sound("round")
+		countdown_left = float(session.INTERMISSION_SECONDS)
+		countdown_label = _label(form, _countdown_text(), 17, ACCENT)
 	_button(form, "방 나가기", session.leave_room)
+
+func _countdown_text() -> String:
+	var left := ceili(maxf(countdown_left, 0.0))
+	if left <= 0:
+		return "다음 판이 곧장 시작됩니다."
+	return "다음 판까지 %d초" % left
 
 func show_play() -> void:
 	screen = "play"
@@ -194,10 +216,34 @@ func show_pause(pause: bool) -> void:
 		return
 	screen = "pause"
 	_clear_form()
+	hud.hide()
 	_label(form, "조작 일시 중지", 33)
 	_label(form, "근무는 계속 진행됩니다.", 16, MUTED)
 	_button(form, "돌아가기", func(): session.suppress_input = false; show_play())
 	_button(form, "방 나가기", session.leave_room)
+
+## Short message over the play area, such as a finished task or a fallen worker.
+func notify(text: String) -> void:
+	if toast == null:
+		return
+	toast.text = text
+	toast.show()
+	toast_left = 2.6
+
+func play_sound(cue: String) -> void:
+	if audio != null:
+		audio.play(cue)
+
+## Runs every frame from the session: fades the toast and counts down to the next round.
+func tick(delta: float) -> void:
+	if toast_left > 0.0:
+		toast_left -= delta
+		if toast_left <= 0.0 and toast != null:
+			toast.hide()
+	if countdown_left > 0.0:
+		countdown_left = maxf(countdown_left - delta, 0.0)
+		if countdown_label != null and is_instance_valid(countdown_label):
+			countdown_label.text = _countdown_text()
 
 func _build_hud() -> void:
 	hud = Control.new()
@@ -205,11 +251,13 @@ func _build_hud() -> void:
 	hud.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	hud.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var card = PanelContainer.new()
+	card.name = "HudCard"
 	hud.add_child(card)
 	card.position = Vector2(28, 25)
 	card.custom_minimum_size.x = 352
 	card.add_theme_stylebox_override("panel", _box(DARK_GLASS, 17))
 	card.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	hud_card = card
 	var content = VBoxContainer.new()
 	card.add_child(content)
 	var row = HBoxContainer.new()
@@ -218,6 +266,14 @@ func _build_hud() -> void:
 	stage_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	clock_label = _label(row, "", 14, LIGHT_TEXT)
 	objective = _label(content, "", 23, LIGHT_TEXT)
+	coworker_label = _label(content, "", 15, Color("#ffb994"))
+	toast = _label(hud, "", 19, LIGHT_TEXT)
+	toast.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	toast.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	toast.add_theme_constant_override("outline_size", 7)
+	toast.add_theme_color_override("font_outline_color", DARK_GLASS)
+	toast.set_anchors_and_offsets_preset(Control.PRESET_CENTER_TOP, Control.PRESET_MODE_MINSIZE, 26)
+	toast.hide()
 	var bottom = PanelContainer.new()
 	hud.add_child(bottom)
 	bottom.anchor_top = 1.0
@@ -236,15 +292,40 @@ func _build_hud() -> void:
 func _time(seconds: int) -> String:
 	return "%02d:%02d" % [floori(seconds / 60.0), seconds % 60]
 
-func update_round(number: int, complete: Array, holding: int, seconds: int, first_person: bool) -> void:
-	stage_label.text = "근무 %d/3" % number
+func update_round(number: int, complete: Array, holding: int, seconds: int, first_person: bool, coworker: Dictionary = {}) -> void:
+	tasks_complete = complete
+	var left := 0
+	for done in complete:
+		if not done:
+			left += 1
+	stage_label.text = "근무 %d/3 · 남은 업무 %d" % [number, left]
 	clock_label.text = _time(seconds)
-	objective.text = "%s  USB 연결\n%s  서류 운반" % ["완료" if complete[0] else "□", "완료" if complete[1] else "□"]
+	objective.text = "%s  USB → 컴퓨터 옆 파란 표식\n%s  서류 → 노란 트레이" % [_mark(0), _mark(1)]
+	coworker_label.text = _coworker_text(coworker)
 	if holding >= 0:
 		current_help.text = ("USB" if holding == 0 else "서류") + " · E 놓기 / 왼쪽 클릭 던지기"
+	elif Input.mouse_mode != Input.MOUSE_MODE_CAPTURED:
+		current_help.text = "클릭하면 시점 조작을 다시 켭니다."
 	else:
 		current_help.text = "E 가까운 물건 잡기 · 같은 색 표식으로 운반"
 	feedback.text = "WASD 이동    Space 점프    V %s 전환    Esc 메뉴" % ("3인칭" if first_person else "1인칭")
+
+func _mark(index: int) -> String:
+	return "✔" if index < tasks_complete.size() and tasks_complete[index] else "□"
+
+func _coworker_text(coworker: Dictionary) -> String:
+	if coworker.is_empty():
+		return ""
+	if not bool(coworker.get("present", false)):
+		if bool(coworker.get("had", false)):
+			return "동료 나감 · 혼자 마무리합니다"
+		return "혼자 근무 중"
+	var holding := int(coworker.get("holding", -1))
+	if holding == 0:
+		return "동료 · USB 운반 중"
+	if holding == 1:
+		return "동료 · 서류 운반 중"
+	return "동료 · 이동 중"
 
 func reset_camera(at: Vector3) -> void:
 	camera_anchor = at + Vector3.UP * 0.108
