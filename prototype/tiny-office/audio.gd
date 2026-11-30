@@ -1,0 +1,67 @@
+extends Node
+
+## Short synthesized cues, so every action answers with a sound without shipping audio files.
+## Streams are built once at startup; `counts` is kept so the headless checks can prove that the
+## gameplay events are actually wired to a cue.
+
+const RATE := 22050
+const POOL := 4
+const VOLUME_DB := -7.0
+
+## name: [start hertz, end hertz, seconds, amplitude]
+const CUES := {
+	"pickup": [720.0, 940.0, 0.09, 0.34],
+	"drop": [420.0, 300.0, 0.09, 0.30],
+	"deliver": [880.0, 1320.0, 0.20, 0.34],
+	"round": [620.0, 990.0, 0.30, 0.34],
+	"shift": [520.0, 1040.0, 0.48, 0.34],
+	"fall": [540.0, 160.0, 0.28, 0.30],
+	"join": [600.0, 780.0, 0.14, 0.26],
+	"leave": [700.0, 470.0, 0.16, 0.26],
+	"start": [480.0, 760.0, 0.22, 0.30],
+}
+
+var streams: Dictionary = {}
+var counts: Dictionary = {}
+var players: Array[AudioStreamPlayer] = []
+var next := 0
+var enabled := true
+
+func _ready() -> void:
+	for i in range(POOL):
+		var player := AudioStreamPlayer.new()
+		player.bus = &"Master"
+		player.volume_db = VOLUME_DB
+		add_child(player)
+		players.append(player)
+	for cue_name in CUES:
+		var cue: Array = CUES[cue_name]
+		streams[cue_name] = _tone(cue[0], cue[1], cue[2], cue[3])
+
+func play(cue: String) -> bool:
+	counts[cue] = int(counts.get(cue, 0)) + 1
+	if not enabled or players.is_empty() or not streams.has(cue):
+		return false
+	var player := players[next % players.size()]
+	next += 1
+	player.stream = streams[cue]
+	player.play()
+	return true
+
+func _tone(from_hz: float, to_hz: float, seconds: float, amplitude: float) -> AudioStreamWAV:
+	var count := maxi(1, int(RATE * seconds))
+	var data := PackedByteArray()
+	data.resize(count * 2)
+	var phase := 0.0
+	for i in range(count):
+		var t := float(i) / float(count)
+		phase += TAU * lerpf(from_hz, to_hz, t) / RATE
+		var envelope := minf(1.0, t * 45.0) * pow(1.0 - t, 1.7)
+		var sample := (sin(phase) + 0.3 * sin(phase * 2.0)) * envelope * amplitude
+		data.encode_s16(i * 2, int(clampf(sample, -1.0, 1.0) * 32767.0))
+	var stream := AudioStreamWAV.new()
+	stream.format = AudioStreamWAV.FORMAT_16_BITS
+	stream.mix_rate = RATE
+	stream.stereo = false
+	stream.data = data
+	return stream
