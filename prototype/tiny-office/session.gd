@@ -4,6 +4,7 @@ const Office = preload("res://office.gd")
 const Runner = preload("res://runner.gd")
 const Run = preload("res://run.gd")
 const View = preload("res://view.gd")
+const ConnectHistory = preload("res://connect_history.gd")
 const PROTOCOL = "tiny-office-2"
 const DEFAULT_PORT = 30820
 const INPUT_CHANNEL = 1
@@ -15,6 +16,8 @@ const TASK_NAMES = ["USB", "서류"]
 const FALL_LINE = 0.72
 
 enum Phase { LOBBY, PLAYING, ROUND_RESULT, SHIFT_RESULT }
+
+signal round_finished(number: int, final: bool, total: int)
 
 var server_mode = false
 var office: Node3D
@@ -56,6 +59,8 @@ var remote_position = Vector3.ZERO
 var remote_direction = Vector2.ZERO
 var remote_visible := false
 var suppress_input = false
+var client_history
+var pending_connect: Dictionary = {}
 
 func _ready() -> void:
 	server_mode = OS.has_feature("dedicated_server") or "--server" in OS.get_cmdline_user_args()
@@ -69,12 +74,14 @@ func _ready() -> void:
 		_open_server()
 		return
 	_install_controls()
+	client_history = ConnectHistory.new()
 	view = View.new()
 	add_child(view)
 	view.configure(self)
 	multiplayer.connected_to_server.connect(func():
 		if not current_round:
 			view.show_wait("방 정보를 받는 중입니다.")
+		request_room_status.rpc_id(1)
 	)
 	multiplayer.connection_failed.connect(_connection_lost.bind("서버에 접속하지 못했습니다. 주소와 방 키를 확인해 주세요."))
 	multiplayer.server_disconnected.connect(_connection_lost.bind("서버 연결이 끝났습니다."))
@@ -143,6 +150,7 @@ func connect_room(address: String, port: int, key: String) -> void:
 	if err != OK:
 		view.show_connect("연결을 시작할 수 없습니다. " + error_string(err))
 		return
+	pending_connect = {"address": address, "port": port, "key": key}
 	multiplayer.multiplayer_peer = endpoint
 	view.show_wait("서버에 연결하는 중입니다.")
 
@@ -208,18 +216,45 @@ func _peer_left(id: int) -> void:
 
 func _send_room_status() -> void:
 	for id in peer_ids:
-		if phase == Phase.LOBBY:
-			room_status.rpc_id(id, round_id, peer_ids.size(), false)
-		elif phase == Phase.SHIFT_RESULT:
-			show_result.rpc_id(id, round_id, shift_round, true, int(shift_elapsed), completed_tasks)
-		elif id not in seats:
-			if phase == Phase.ROUND_RESULT:
-				show_result.rpc_id(id, round_id, shift_round, false, int(shift_elapsed), completed_tasks)
-			else:
-				room_status.rpc_id(id, round_id, peer_ids.size(), true)
+		_send_room_status_to(id)
+
+# The state a single peer should see right now. A peer that already holds a seat in a running
+# round is left alone, unless it asked for the state itself: then the round is replayed, which is
+# the only way a client that lost the status RPCs sent while it was still connecting recovers.
+func _send_room_status_to(id: int, replay_round := false) -> void:
+	if phase == Phase.LOBBY:
+		room_status.rpc_id(id, round_id, peer_ids.size(), false)
+	elif phase == Phase.SHIFT_RESULT:
+		show_result.rpc_id(id, round_id, shift_round, true, int(shift_elapsed), completed_tasks)
+	elif id not in seats:
+		if phase == Phase.ROUND_RESULT:
+			show_result.rpc_id(id, round_id, shift_round, false, int(shift_elapsed), completed_tasks)
+		else:
+			room_status.rpc_id(id, round_id, peer_ids.size(), true)
+	elif replay_round:
+		begin_round.rpc_id(id, round_id, shift_round, seats.find(id), peer_ids.size())
+
+# Sent once by a client as soon as it is connected, so a status RPC that was dropped while the
+# connection was still being established cannot leave it on the waiting screen for a whole round.
+@rpc("any_peer", "call_remote", "reliable")
+func request_room_status() -> void:
+	if not server_mode:
+		return
+	var sender := multiplayer.get_remote_sender_id()
+	if sender not in peer_ids:
+		return
+	_send_room_status_to(sender, true)
 
 func leave_room() -> void:
 	_connection_lost("연결을 종료했습니다.")
+
+## A server only answers a connection it accepted, so that is when the room
+## joins the recent list. Failed attempts are left out.
+func _remember_connection() -> void:
+	if server_mode or client_history == null or pending_connect.is_empty():
+		return
+	client_history.remember(str(pending_connect["address"]), int(pending_connect["port"]), str(pending_connect["key"]))
+	pending_connect.clear()
 
 func _close_connection() -> void:
 	var connection = multiplayer.multiplayer_peer
@@ -232,6 +267,7 @@ func _connection_lost(message: String) -> void:
 	room_key = ""
 	current_round = false
 	suppress_input = false
+	pending_connect.clear()
 	_clear_runners()
 	view.show_connect(message)
 
@@ -288,6 +324,7 @@ func _clear_runners() -> void:
 
 @rpc("authority", "call_remote", "reliable")
 func room_status(generation: int, participants: int, late: bool) -> void:
+	_remember_connection()
 	round_id = generation
 	current_round = false
 	_clear_runners()
@@ -295,6 +332,7 @@ func room_status(generation: int, participants: int, late: bool) -> void:
 
 @rpc("authority", "call_remote", "reliable")
 func begin_round(id: int, number: int, assignment: int, participants: int) -> void:
+	_remember_connection()
 	round_id = id
 	shift_round = number
 	slot = assignment
@@ -330,6 +368,7 @@ func show_result(id: int, number: int, final: bool, seconds: int, total: int) ->
 	current_round = false
 	_clear_runners()
 	view.show_result(number, final, seconds, total)
+	round_finished.emit(number, final, total)
 
 @rpc("any_peer", "call_remote", "reliable")
 func interact(id: int, throwing: bool, aim: Vector3) -> void:

@@ -1,5 +1,6 @@
 extends CanvasLayer
 
+const ConnectHistory = preload("res://connect_history.gd")
 const INK = Color("#213532")
 const PAPER = Color("#f1e9d7")
 const ACCENT = Color("#22665d")
@@ -33,6 +34,9 @@ var address = "127.0.0.1"
 var port = "30820"
 var room = ""
 var screen = ""
+var history
+var key_visible := false
+var paste_hint: Label
 
 func configure(owner_node: Node3D) -> void:
 	session = owner_node
@@ -67,6 +71,12 @@ func configure(owner_node: Node3D) -> void:
 	form = VBoxContainer.new()
 	form.add_theme_constant_override("separation", 11)
 	sheet.add_child(form)
+	history = session.get("client_history")
+	var last: Dictionary = history.latest() if history != null else {}
+	if not last.is_empty():
+		address = str(last["address"])
+		port = str(int(last["port"]))
+		room = str(last["key"])
 	show_connect("")
 
 func _theme() -> Theme:
@@ -117,14 +127,13 @@ func _button(parent: Control, text: String, action: Callable) -> Button:
 	button.pressed.connect(action)
 	return button
 
-func _field(parent: Control, caption: String, value: String, limit: int, masked: bool = false) -> LineEdit:
+func _field(parent: Control, caption: String, value: String, limit: int) -> LineEdit:
 	var stack = VBoxContainer.new()
 	parent.add_child(stack)
 	_label(stack, caption, 14, MUTED)
 	var edit = LineEdit.new()
 	edit.text = value
 	edit.max_length = limit
-	edit.secret = masked
 	edit.custom_minimum_size.y = 38
 	stack.add_child(edit)
 	return edit
@@ -142,25 +151,130 @@ func show_connect(message: String) -> void:
 	screen = "connect"
 	_clear_form()
 	hud.hide()
+	key_visible = false
 	_label(form, "SMALL BUSINESS", 39)
 	_label(form, "작은 직원들의 세 판짜리 근무조입니다.", 17, MUTED)
+	var recent_box = VBoxContainer.new()
+	recent_box.name = "RecentBox"
+	recent_box.add_theme_constant_override("separation", 4)
+	form.add_child(recent_box)
 	var row = HBoxContainer.new()
 	form.add_child(row)
 	var host_input = _field(row, "서버 주소", address, 253)
+	host_input.name = "AddressField"
 	host_input.get_parent().size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	var port_input = _field(row, "UDP 포트", port, 5)
+	port_input.name = "PortField"
 	port_input.custom_minimum_size.x = 88
-	var key_input = _field(form, "방 키", room, 64, true)
+	var key_stack = VBoxContainer.new()
+	form.add_child(key_stack)
+	var key_caption = HBoxContainer.new()
+	key_stack.add_child(key_caption)
+	_label(key_caption, "방 키", 14, MUTED).size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var reveal = CheckButton.new()
+	reveal.name = "KeyReveal"
+	reveal.text = "표시"
+	reveal.focus_mode = Control.FOCUS_NONE
+	reveal.add_theme_font_size_override("font_size", 13)
+	reveal.add_theme_color_override("font_color", MUTED)
+	reveal.add_theme_color_override("font_pressed_color", ACCENT)
+	key_caption.add_child(reveal)
+	var key_input = LineEdit.new()
+	key_input.name = "KeyField"
+	key_input.text = room
+	key_input.max_length = 64
+	key_input.secret = true
+	key_input.custom_minimum_size.y = 38
+	key_stack.add_child(key_input)
+	reveal.toggled.connect(func(pressed: bool) -> void:
+		key_visible = pressed
+		key_input.secret = not pressed
+	)
+	paste_hint = _label(form, "", 13, ACCENT)
 	if not message.is_empty():
 		_label(form, message, 14, Color("#a94d30")).autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	var join = func():
-		address = host_input.text.strip_edges()
-		port = port_input.text.strip_edges()
-		room = key_input.text
+		var pasted := ConnectHistory.parse("%s %s %s" % [host_input.text, port_input.text, key_input.text])
+		if ConnectHistory.is_complete(pasted):
+			address = str(pasted["address"])
+			port = str(int(pasted["port"]))
+			room = str(pasted["key"])
+		else:
+			address = host_input.text.strip_edges()
+			port = port_input.text.strip_edges()
+			room = key_input.text
 		session.connect_room(address, int(port) if port.is_valid_int() else 0, room)
-	_button(form, "방 입장", join)
+	var actions = HBoxContainer.new()
+	form.add_child(actions)
+	var enter = _button(actions, "방 입장", join)
+	enter.name = "JoinButton"
+	enter.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var paste = _button(actions, "한 줄 붙여넣기", func(): _use_pasted(DisplayServer.clipboard_get(), host_input, port_input, key_input))
+	paste.name = "PasteButton"
+	paste.custom_minimum_size.x = 132
+	_render_recent(recent_box, host_input, port_input, key_input)
 	key_input.text_submitted.connect(func(_value): join.call())
 	host_input.grab_focus()
+
+## Fills the connect fields from one pasted line such as "1.2.3.4:30820 room key".
+func _use_pasted(text: String, host_input: LineEdit, port_input: LineEdit, key_input: LineEdit) -> bool:
+	var parsed := ConnectHistory.parse(text)
+	if parsed.is_empty():
+		paste_hint.text = "클립보드에 옮길 접속 정보가 없습니다."
+		return false
+	if parsed.has("address"):
+		host_input.text = str(parsed["address"])
+	if parsed.has("port"):
+		port_input.text = str(int(parsed["port"]))
+	if parsed.has("key"):
+		key_input.text = str(parsed["key"])
+	if ConnectHistory.is_complete(parsed):
+		paste_hint.text = "붙여넣은 접속 정보로 채웠습니다."
+		return true
+	paste_hint.text = "주소·포트·방 키를 모두 넣어 주세요."
+	return false
+
+func _render_recent(box: VBoxContainer, host_input: LineEdit, port_input: LineEdit, key_input: LineEdit) -> void:
+	var saved: Array = history.entries() if history != null else []
+	if saved.is_empty():
+		return
+	var head = HBoxContainer.new()
+	box.add_child(head)
+	_label(head, "최근 접속", 14, MUTED).size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var forget = Button.new()
+	forget.name = "ForgetHistory"
+	forget.text = "기록 지우기"
+	forget.focus_mode = Control.FOCUS_NONE
+	forget.add_theme_font_size_override("font_size", 13)
+	head.add_child(forget)
+	forget.pressed.connect(func() -> void:
+		if history != null:
+			history.clear()
+		show_connect("")
+	)
+	var index := 0
+	for entry in saved:
+		var pick = Button.new()
+		pick.name = "Recent%d" % index
+		pick.text = _recent_text(entry)
+		pick.alignment = HORIZONTAL_ALIGNMENT_LEFT
+		pick.focus_mode = Control.FOCUS_NONE
+		pick.add_theme_font_size_override("font_size", 14)
+		box.add_child(pick)
+		pick.pressed.connect(_use_entry.bind(entry, host_input, port_input, key_input))
+		index += 1
+
+func _recent_text(entry: Dictionary) -> String:
+	return "%s:%d · 방 키 %d자" % [entry["address"], int(entry["port"]), str(entry["key"]).length()]
+
+func _use_entry(entry: Dictionary, host_input: LineEdit, port_input: LineEdit, key_input: LineEdit) -> void:
+	address = str(entry["address"])
+	port = str(int(entry["port"]))
+	room = str(entry["key"])
+	host_input.text = address
+	port_input.text = port
+	key_input.text = room
+	paste_hint.text = "최근 접속 정보로 채웠습니다."
 
 func show_wait(message: String) -> void:
 	screen = "wait"
