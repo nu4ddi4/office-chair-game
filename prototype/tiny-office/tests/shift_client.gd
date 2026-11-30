@@ -82,7 +82,10 @@ func _test() -> void:
 	if role == "coworker":
 		var results: Array = []
 		game.round_finished.connect(func(number, final, total): results.append([number, final, total]))
-		if not await _until(func(): return game.view.screen == "lobby", "two-player lobby", 25000):
+		# The server can start the shift in the same frame this worker joins, so the lobby
+		# screen is replaced before the test observes it; landing straight in play is the
+		# same successful join and the rounds below check the actual behaviour.
+		if not await _until(func(): return game.view.screen == "lobby" or (game.view.screen == "play" and game.current_round and _ready_state()), "two-player lobby", 25000):
 			return
 		for number in range(1, 4):
 			if not await _until(func(): return game.current_round and game.shift_round == number and _ready_state(), "co-op round start"):
