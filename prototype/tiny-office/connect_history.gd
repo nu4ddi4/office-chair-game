@@ -17,6 +17,8 @@ const SCHEMES = ["tinyoffice://", "smallbusiness://", "enet://", "udp://"]
 const ADDRESS_NAMES = ["address", "addr", "host", "ip", "server"]
 const PORT_NAMES = ["port", "udp", "udp_port", "udpport"]
 const KEY_NAMES = ["key", "room", "room_key", "roomkey", "password", "pass", "code"]
+## File mode 0600 (GDScript has no octal literals): readable and writable by the owner only.
+const OWNER_ONLY = 384
 
 var path := DEFAULT_PATH
 
@@ -74,7 +76,13 @@ func _write(saved: Array) -> bool:
 		config.set_value(SECTION, "%d_address" % (index + 1), entry["address"])
 		config.set_value(SECTION, "%d_port" % (index + 1), int(entry["port"]))
 		config.set_value(SECTION, "%d_key" % (index + 1), entry["key"])
-	return config.save(path) == OK
+	if config.save(path) != OK:
+		return false
+	# The room key is a secret two workers share, like the server's own configuration, so the
+	# file is not left readable by everyone on the machine.
+	if OS.get_name() != "Windows":
+		FileAccess.set_unix_permissions(ProjectSettings.globalize_path(path), OWNER_ONLY)
+	return true
 
 ## Reads one pasted block into the fields it recognises.
 ##

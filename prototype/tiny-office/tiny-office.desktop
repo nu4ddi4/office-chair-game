@@ -1,9 +1,9 @@
 [Desktop Entry]
 Type=Application
-Name=Tiny Office
-Name[ko]=책상 아래
-Comment=Escape an office together as two tiny people
-Comment[ko]=작아진 두 사람이 함께 사무실을 탈출하는 협동 게임
+Name=SMALL BUSINESS
+Name[ko]=스몰 비즈니스
+Comment=A desk-top office shift for two tiny workers
+Comment[ko]=작아진 두 직원이 책상 위 업무를 함께 처리하는 협동 게임
 Exec=tiny-office
 Icon=tiny-office
 Terminal=false

@@ -29,7 +29,7 @@ openssl rand -hex 18
 
 ### Windows 64비트
 
-`TinyOffice-Windows.zip`을 모두 압축 해제하고 `install-windows.cmd`를 실행합니다. 관리자 권한 없이 현재 사용자에게 설치하며, 시작 메뉴에서 **Tiny Office**를 실행할 수 있습니다. 설치 없이 플레이하려면 `TinyOffice.exe`를 바로 실행합니다.
+`TinyOffice-Windows.zip`을 모두 압축 해제하고 `install-windows.cmd`를 실행합니다. 관리자 권한 없이 현재 사용자에게 설치하며, 시작 메뉴에서 **SMALL BUSINESS**를 실행할 수 있습니다. 설치 없이 플레이하려면 `TinyOffice.exe`를 바로 실행합니다. 제거하려면 `%LOCALAPPDATA%\Programs\TinyOffice` 폴더와 시작 메뉴의 **SMALL BUSINESS** 바로가기를 지웁니다.
 
 ### Debian 12 · Ubuntu 24.04 amd64
 
@@ -39,9 +39,9 @@ openssl rand -hex 18
 sh ./install-linux.sh
 ```
 
-설치 후 앱 메뉴에서 **책상 아래**를 열거나 터미널에서 `tiny-office`를 실행합니다. 설치 없이 플레이하려면 `TinyOffice-Linux.tar.gz`를 풀고 `./tiny-office`를 실행합니다.
+설치 후 앱 메뉴에서 **스몰 비즈니스**를 열거나 터미널에서 `tiny-office`를 실행합니다. 설치 없이 플레이하려면 `TinyOffice-Linux.tar.gz`를 풀고 `./tiny-office`를 실행합니다.
 
-로컬 DEB에는 GNOME 소프트웨어에서 사용하는 한국어 이름과 요약, 아이콘과 AppStream 메타데이터가 포함됩니다. 설치 후 GNOME 소프트웨어의 **설치됨**에서 **책상 아래**의 앱 정보를 열 수 있습니다.
+로컬 DEB에는 GNOME 소프트웨어에서 사용하는 한국어 이름과 요약, 아이콘과 AppStream 메타데이터가 포함됩니다. 설치 후 GNOME 소프트웨어의 **설치됨**에서 **스몰 비즈니스**의 앱 정보를 열 수 있습니다.
 
 서버와 모든 참가자는 같은 빌드를 사용합니다. 근무조 버전은 이전 서버·클라이언트와 호환되지 않습니다. 게임에서 호스트가 공유한 서버 주소, UDP 포트(기본값 `30820`)와 방 키를 입력합니다.
 
