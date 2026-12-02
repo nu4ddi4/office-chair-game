@@ -10,10 +10,25 @@ import tempfile
 PROJECT = Path(__file__).resolve().parents[1]
 
 
+def check_round_count_source():
+    """The HUD must take the round count from the session, not from a literal /3."""
+    source = (PROJECT / "view.gd").read_text(encoding="utf-8")
+    hardcoded = [line.strip() for line in source.splitlines() if "%d/3" in line]
+    if hardcoded:
+        print(f"view.gd hardcodes the shift round count: {hardcoded}")
+        return 1
+    if "session.SHIFT_ROUNDS" not in source:
+        print("view.gd does not read session.SHIFT_ROUNDS")
+        return 1
+    return 0
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--godot", default="godot")
     args = parser.parse_args()
+    if check_round_count_source():
+        return 1
     with tempfile.TemporaryDirectory(prefix="gameplay-ux-") as temp:
         home = Path(temp)
         env = dict(os.environ, XDG_DATA_HOME=str(home), XDG_CONFIG_HOME=str(home), XDG_CACHE_HOME=str(home))

@@ -69,6 +69,17 @@ func _test() -> void:
 		if not await _until(func(): return game.view.screen == "waiting_round", "late join"):
 			return
 		print("SHIFT_TEST late_join")
+		# The result this worker is shown while it waits must count the intermission it really
+		# has left, never more than a whole intermission. Round one only ends after the other
+		# worker delivers both tasks, which takes a little over nine seconds of walking, so the
+		# default 9.5 s wait had almost no headroom and failed intermittently in CI.
+		if not await _until(func(): return game.view.screen == "round_result", "late result screen", 25000):
+			return
+		var left: float = game.view.countdown_left
+		print("SHIFT_TEST late_result %.2f" % left)
+		if left > float(game.INTERMISSION_SECONDS):
+			_fail("A late result screen started above the intermission: %.2f" % left)
+			return
 		if not await _until(func(): return game.current_round and game.shift_round == 2 and _ready_state(), "partner entering round two", 25000):
 			return
 		if not await _grab(1):
