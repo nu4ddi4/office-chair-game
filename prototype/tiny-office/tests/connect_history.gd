@@ -7,6 +7,8 @@ const SCREEN_HEIGHT = 720
 const KEY_A = "0123456789abcdef0123456789abcdef"
 const KEY_B = "fedcba9876543210fedcba9876543210"
 const KEY_C = "abcdef0123456789-abcdef_01234567"
+## A 36-character key, the length "openssl rand -hex 18" prints.
+const KEY_D = "0123456789abcdef0123456789abcdef0123"
 
 var failures := 0
 
@@ -119,6 +121,28 @@ func _test_screen() -> void:
 	_check(pasted and host.text == "10.9.8.7" and port.text == "30999" and key.text == KEY_A, "one-line paste fills every field")
 	_check(game.view.paste_hint.text == "붙여넣은 접속 정보로 채웠습니다.", "paste reports success")
 	_check(not game.view._use_pasted("", host, port, key), "empty paste changes nothing")
+	# A whole line pasted into the room key field wins over the values still sitting in the
+	# address and port fields, which is the flow the README describes.
+	host.text = "127.0.0.1"
+	port.text = "30820"
+	key.text = "10.9.8.7:30999 %s" % KEY_A
+	var values: Dictionary = game.view._connection_values(host.text, port.text, key.text)
+	_check(values == {"address": "10.9.8.7", "port": "30999", "key": KEY_A}, "a pasted line in the key field wins (%s)" % JSON.stringify(values))
+	# "tiny-office.example.com:30820 " plus a room key is longer than the old 64-character
+	# limit, so the key field has to hold more than a bare key.
+	var long_line := "tiny-office.example.com:30820 %s" % KEY_D
+	_check(long_line.length() > 64, "the documented line is longer than the old limit (%d)" % long_line.length())
+	_check(key.max_length >= long_line.length(), "the key field holds a whole connection line (%d)" % key.max_length)
+	key.text = long_line
+	_check(key.text == long_line, "the key field keeps every character of a pasted line")
+	values = game.view._connection_values(host.text, port.text, key.text)
+	_check(values == {"address": "tiny-office.example.com", "port": "30820", "key": KEY_D}, "a long pasted line keeps its whole key (%s)" % JSON.stringify(values))
+	# A key on its own leaves the address and port fields in charge.
+	host.text = "10.1.1.1"
+	port.text = "30821"
+	key.text = KEY_B
+	values = game.view._connection_values(host.text, port.text, key.text)
+	_check(values == {"address": "10.1.1.1", "port": "30821", "key": KEY_B}, "a key alone uses the address and port fields (%s)" % JSON.stringify(values))
 	var sheet: PanelContainer = game.view.sheet
 	var needed: float = sheet.get_combined_minimum_size().y + sheet.offset_top
 	_check(needed <= SCREEN_HEIGHT, "connect sheet fits the window (%.0f/%.0f)" % [needed, SCREEN_HEIGHT])
