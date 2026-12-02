@@ -5,7 +5,7 @@ const Runner = preload("res://runner.gd")
 const Run = preload("res://run.gd")
 const View = preload("res://view.gd")
 const ConnectHistory = preload("res://connect_history.gd")
-const PROTOCOL = "tiny-office-2"
+const PROTOCOL = "tiny-office-3"
 const DEFAULT_PORT = 30820
 const INPUT_CHANNEL = 1
 const STATE_CHANNEL = 2
@@ -13,7 +13,9 @@ const MAX_BUFFER = 48
 const SHIFT_ROUNDS = 3
 const INTERMISSION_SECONDS = 5.0
 const TASK_NAMES = ["USB", "서류"]
-const FALL_LINE = 0.72
+## The line a worker is considered fallen below. Tied to the server's own reset line so the
+## notice follows the same rule that puts the worker back, not one frame of client physics.
+const FALL_LINE := Run.DROP_HEIGHT + 0.04
 
 enum Phase { LOBBY, PLAYING, ROUND_RESULT, SHIFT_RESULT }
 
@@ -201,9 +203,10 @@ func _peer_joined(id: int) -> void:
 func _peer_left(id: int) -> void:
 	if not server_mode:
 		return
+	auth_nonces.erase(id)
 	peer_ids.erase(id)
 	var seat := seats.find(id)
-	if seat >= 0:
+	if seat >= 0 and run != null:
 		run.release_player(seat)
 		seats[seat] = 0
 	print("TINY_OFFICE_LEAVE players=%d" % peer_ids.size())
@@ -225,14 +228,19 @@ func _send_room_status_to(id: int, replay_round := false) -> void:
 	if phase == Phase.LOBBY:
 		room_status.rpc_id(id, round_id, peer_ids.size(), false)
 	elif phase == Phase.SHIFT_RESULT:
-		show_result.rpc_id(id, round_id, shift_round, true, int(shift_elapsed), completed_tasks)
+		show_result.rpc_id(id, round_id, shift_round, true, int(shift_elapsed), completed_tasks, -1)
 	elif id not in seats:
 		if phase == Phase.ROUND_RESULT:
-			show_result.rpc_id(id, round_id, shift_round, false, int(shift_elapsed), completed_tasks)
+			show_result.rpc_id(id, round_id, shift_round, false, int(shift_elapsed), completed_tasks, _intermission_left(intermission))
 		else:
 			room_status.rpc_id(id, round_id, peer_ids.size(), true)
 	elif replay_round:
 		begin_round.rpc_id(id, round_id, shift_round, seats.find(id), peer_ids.size())
+
+## Whole seconds a result screen should count down, so a worker who joins while the result is
+## already showing sees the time that is left rather than a fresh intermission.
+static func _intermission_left(remaining_time: float) -> int:
+	return ceili(maxf(remaining_time, 0.0))
 
 # Sent once by a client as soon as it is connected, so a status RPC that was dropped while the
 # connection was still being established cannot leave it on the waiting screen for a whole round.
@@ -380,11 +388,11 @@ func begin_round(id: int, number: int, assignment: int, participants: int) -> vo
 	view.play_sound("start")
 
 @rpc("authority", "call_remote", "reliable")
-func show_result(id: int, number: int, final: bool, seconds: int, total: int) -> void:
+func show_result(id: int, number: int, final: bool, seconds: int, total: int, remaining := -1) -> void:
 	round_id = id
 	current_round = false
 	_clear_runners()
-	view.show_result(number, final, seconds, total)
+	view.show_result(number, final, seconds, total, remaining)
 	round_finished.emit(number, final, total)
 
 @rpc("any_peer", "call_remote", "reliable")
@@ -416,8 +424,22 @@ func inputs(id: int, commands: Array) -> void:
 
 @rpc("authority", "call_remote", "unreliable_ordered", STATE_CHANNEL)
 func state(id: int, bodies: Array, shared: Array) -> void:
-	if current_round and id == round_id:
+	if current_round and id == round_id and _state_shape_ok(bodies, shared):
 		received = [bodies, shared]
+
+## A packet from a build with another state layout is dropped instead of indexed into arrays
+## that are not there, which would stop the whole frame with a script error.
+func _state_shape_ok(bodies: Array, shared: Array) -> bool:
+	if bodies.size() != 2 or shared.size() < 5:
+		return false
+	if typeof(shared[1]) != TYPE_ARRAY or shared[1].size() != office.props.size():
+		return false
+	if typeof(shared[3]) != TYPE_ARRAY or shared[3].size() != 2:
+		return false
+	for body in bodies:
+		if typeof(body) != TYPE_ARRAY or body.size() < 6:
+			return false
+	return true
 
 func _physics_process(delta: float) -> void:
 	if server_mode:
@@ -486,7 +508,7 @@ func _finish_round() -> void:
 	intermission = INTERMISSION_SECONDS
 	print("TINY_OFFICE_ROUND round=%d total_tasks=%d" % [shift_round, completed_tasks])
 	for id in peer_ids:
-		show_result.rpc_id(id, round_id, shift_round, final, int(shift_elapsed), completed_tasks)
+		show_result.rpc_id(id, round_id, shift_round, final, int(shift_elapsed), completed_tasks, _intermission_left(INTERMISSION_SECONDS))
 
 func _client_step(delta: float) -> void:
 	if not received.is_empty():
@@ -512,8 +534,11 @@ func _client_step(delta: float) -> void:
 
 func _apply_state(delta: float) -> void:
 	var bodies: Array = received[0]
-	latest_state = received[1]
+	var shared: Array = received[1]
 	received.clear()
+	if not _state_shape_ok(bodies, shared):
+		return
+	latest_state = shared
 	var own: Array = bodies[slot]
 	var remote: Array = bodies[1 - slot]
 	remote_position = remote[0]
@@ -605,7 +630,7 @@ func _detect_feedback() -> void:
 func _check_fall(actor) -> void:
 	if actor.position.y < FALL_LINE:
 		seen_fall = true
-	elif seen_fall and actor.position.y > Office.DESK_TOP:
+	elif seen_fall and actor.position.y > Office.DESK_TOP - 0.02:
 		seen_fall = false
 		view.notify("책상 아래로 떨어졌습니다 · 시작 위치로 돌아왔습니다")
 		view.play_sound("fall")

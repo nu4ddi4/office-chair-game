@@ -182,7 +182,9 @@ func show_connect(message: String) -> void:
 	var key_input = LineEdit.new()
 	key_input.name = "KeyField"
 	key_input.text = room
-	key_input.max_length = 64
+	# A whole connection line is pasted here, so this field holds more than a 64-character key:
+	# "tiny-office.example.com:30820 " plus a 36-character key is already 66 characters.
+	key_input.max_length = 128
 	key_input.secret = true
 	key_input.custom_minimum_size.y = 38
 	key_stack.add_child(key_input)
@@ -194,15 +196,10 @@ func show_connect(message: String) -> void:
 	if not message.is_empty():
 		_label(form, message, 14, Color("#a94d30")).autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	var join = func():
-		var pasted := ConnectHistory.parse("%s %s %s" % [host_input.text, port_input.text, key_input.text])
-		if ConnectHistory.is_complete(pasted):
-			address = str(pasted["address"])
-			port = str(int(pasted["port"]))
-			room = str(pasted["key"])
-		else:
-			address = host_input.text.strip_edges()
-			port = port_input.text.strip_edges()
-			room = key_input.text
+		var values := _connection_values(host_input.text, port_input.text, key_input.text)
+		address = str(values["address"])
+		port = str(values["port"])
+		room = str(values["key"])
 		session.connect_room(address, int(port) if port.is_valid_int() else 0, room)
 	var actions = HBoxContainer.new()
 	form.add_child(actions)
@@ -215,6 +212,20 @@ func show_connect(message: String) -> void:
 	_render_recent(recent_box, host_input, port_input, key_input)
 	key_input.text_submitted.connect(func(_value): join.call())
 	host_input.grab_focus()
+
+## The address, port and key the join button uses.
+##
+## A complete connection line pasted into the room key field wins over the two fields beside
+## it: the README tells players to paste the whole line there, and the fields still hold the
+## previous room, so their values must not override the pasted address and port.
+func _connection_values(host_text: String, port_text: String, key_text: String) -> Dictionary:
+	var pasted := ConnectHistory.parse(key_text)
+	if ConnectHistory.is_complete(pasted):
+		return {"address": str(pasted["address"]), "port": str(int(pasted["port"])), "key": str(pasted["key"])}
+	var combined := ConnectHistory.parse("%s %s %s" % [host_text, port_text, key_text])
+	if ConnectHistory.is_complete(combined):
+		return {"address": str(combined["address"]), "port": str(int(combined["port"])), "key": str(combined["key"])}
+	return {"address": host_text.strip_edges(), "port": port_text.strip_edges(), "key": key_text}
 
 ## Fills the connect fields from one pasted line such as "1.2.3.4:30820 room key".
 func _use_pasted(text: String, host_input: LineEdit, port_input: LineEdit, key_input: LineEdit) -> bool:
@@ -297,18 +308,21 @@ func show_lobby(participants: int, late: bool) -> void:
 		_button(form, "근무 시작", func(): session.request_shift.rpc_id(1, session.round_id))
 	_button(form, "방 나가기", session.leave_room)
 
-func show_result(number: int, final: bool, seconds: int, total: int) -> void:
+## The round result, with the seconds left before the next round when the server knows them.
+## A worker who joins while a round is being shown gets the time actually left instead of a
+## fresh intermission.
+func show_result(number: int, final: bool, seconds: int, total: int, remaining := -1) -> void:
 	screen = "shift_result" if final else "round_result"
 	_clear_form()
 	hud.hide()
-	_label(form, "퇴근" if final else "근무 %d/3 완료" % number, 39)
+	_label(form, "퇴근" if final else "근무 %d/%d 완료" % [number, session.SHIFT_ROUNDS], 39)
 	_label(form, "완료한 업무 %d개 · 근무 시간 %s" % [total, _time(seconds)], 17, MUTED)
 	if final:
 		play_sound("shift")
 		_button(form, "새 근무조 시작", func(): session.request_shift.rpc_id(1, session.round_id))
 	else:
 		play_sound("round")
-		countdown_left = float(session.INTERMISSION_SECONDS)
+		countdown_left = float(remaining) if remaining >= 0 else float(session.INTERMISSION_SECONDS)
 		countdown_label = _label(form, _countdown_text(), 17, ACCENT)
 	_button(form, "방 나가기", session.leave_room)
 
@@ -412,7 +426,7 @@ func update_round(number: int, complete: Array, holding: int, seconds: int, firs
 	for done in complete:
 		if not done:
 			left += 1
-	stage_label.text = "근무 %d/3 · 남은 업무 %d" % [number, left]
+	stage_label.text = "근무 %d/%d · 남은 업무 %d" % [number, session.SHIFT_ROUNDS, left]
 	clock_label.text = _time(seconds)
 	objective.text = "%s  USB → 컴퓨터 옆 파란 표식\n%s  서류 → 노란 트레이" % [_mark(0), _mark(1)]
 	coworker_label.text = _coworker_text(coworker)

@@ -83,6 +83,10 @@ func _check() -> void:
 	game.view.tick(3.6)
 	_expect("곧장" in _countdown(), "the countdown ends on its own")
 	_expect(_cues("round") == 1, "a finished round plays its cue")
+	# A worker who joins while the result is showing is told the time that is actually left.
+	game.show_result(1, 1, false, 10, 2, 3)
+	_expect("다음 판까지 3초" in _countdown(), "a result carries the time the server has left (%s)" % _countdown())
+	_expect(game._intermission_left(5.0) == 5 and game._intermission_left(1.2) == 2 and game._intermission_left(-0.5) == 0, "the server rounds the remaining intermission up")
 	game.view.show_result(3, true, 120, 6)
 	_expect(game.view.countdown_label == null and game.view.screen == "shift_result", "the shift result has no countdown")
 	_expect(_cues("shift") == 1, "the shift result plays its own cue")
@@ -99,6 +103,8 @@ func _check() -> void:
 	_expect(game.view.hud.visible and game.view.screen == "play", "leaving the pause menu brings the hud back")
 
 	_check_run()
+	_check_fall()
+	_check_state_shape()
 	await process_frame
 	if failures == 0:
 		print("GAMEPLAY_UX_TEST passed")
@@ -139,6 +145,45 @@ func _check_run() -> void:
 		run.tick(0.1)
 	_expect(run.rescued == 1, "an unreachable object is counted for the rescue notice")
 	_expect(office.props[0].position.distance_to(Desk.SPAWNS[0][0]) < 0.01, "an unreachable object returns to its start")
+
+## A fall is announced as soon as the worker is back on the desk surface, with a margin that does
+## not depend on the millimetre the physics left the runner standing at.
+func _check_fall() -> void:
+	var faller = Actor.new()
+	root.add_child(faller)
+	var before := _cues("fall")
+	game.view.toast.text = ""
+	game.seen_fall = false
+	faller.position.y = Desk.DESK_TOP + 0.00005
+	game._check_fall(faller)
+	_expect(not game.seen_fall and game.view.toast.text.is_empty(), "standing on the desk is not a fall")
+	faller.position.y = 0.70
+	game._check_fall(faller)
+	_expect(game.seen_fall, "dropping below the line starts a fall")
+	faller.position.y = Desk.DESK_TOP + 0.00005
+	game._check_fall(faller)
+	_expect(_cues("fall") == before + 1, "coming back to the desk announces the fall")
+	_expect("책상 아래로 떨어졌습니다" in game.view.toast.text, "the fall message is shown")
+	faller.position.y = 0.70
+	game._check_fall(faller)
+	faller.position.y = Desk.DESK_TOP
+	game._check_fall(faller)
+	_expect(_cues("fall") == before + 2, "returning to exactly the desk height still announces the fall (%s)" % faller.position.y)
+
+## A state packet from a build with another layout is dropped instead of stopping the frame.
+func _check_state_shape() -> void:
+	game.current_round = true
+	game.round_id = 3
+	game.state(3, [], [])
+	_expect(game.received.is_empty(), "an empty state packet is dropped")
+	game.state(3, [[0, 0, 0, 0, 0, 0], [0, 0, 0, 0, 0, 0]], [])
+	_expect(game.received.is_empty(), "a state packet without the shared fields is dropped")
+	game.state(3, [[0, 0, 0, 0, 0, 0], [0, 0, 0, 0, 0, 0]], [[false, false], [], [-1, -1], [true, true], 0])
+	_expect(game.received.is_empty(), "a state packet without the objects is dropped")
+	game.received = [[], []]
+	game._apply_state(0.016)
+	_expect(game.received.is_empty(), "a malformed packet is cleared instead of used")
+	game.current_round = false
 
 func _state(complete: Array, holders: Array, present: Array, seconds := 0, rescued := 0) -> Array:
 	var props := []
