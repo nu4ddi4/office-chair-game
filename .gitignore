@@ -2,29 +2,12 @@
 *.log
 __pycache__/
 *.py[cod]
-godot/.godot/
-godot/builds/
-map-results/
-godot/assets/models/Interior_07_Godot_*.jpg
-godot/assets/models/Interior_07_Godot_*.png
-godot/assets/models/Interior_07_Godot_*.jpg.import
-godot/assets/models/Interior_07_Godot_*.png.import
 
-# Local caches from the retired project may remain when switching branches.
+# Local caches may remain when switching branches.
 .browsers/
 .npm-cache/
 node_modules/
 test-results/
-
-# Expanded office textures are extracted from the embedded GLB.
-godot/assets/models/Office_Chaos_*.jpg
-godot/assets/models/Office_Chaos_*.png
-godot/assets/models/Office_Chaos_*.jpg.import
-godot/assets/models/Office_Chaos_*.png.import
-chaos-results/
-chaos-dist/
-chaos-dist-linux/
-chaos-dev/
 .tools/
 sound-preview/
 *.blend1
