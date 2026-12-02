@@ -22,4 +22,4 @@ python3 prototype/tiny-office/build.py --godot godot --deb
 
 ## 이전 게임
 
-《김 대리, 나 좀 밀어봐》의 소스와 이전 빌드 절차는 [싱글플레이 보관 브랜치](https://github.com/nu4ddi4/small-business/tree/archive/office-chair-chaos)에 있습니다. 그보다 앞선 버전은 [레거시 보관 브랜치](https://github.com/nu4ddi4/small-business/tree/legacy/pre-reboot)에 있습니다.
+《김 대리, 나 좀 밀어봐》와 그보다 앞선 버전의 소스는 `main`에 없습니다. 싱글플레이 게임은 [보관 브랜치](https://github.com/nu4ddi4/small-business/tree/archive/office-chair-chaos)에, 그 이전 버전은 [레거시 보관 브랜치](https://github.com/nu4ddi4/small-business/tree/legacy/pre-reboot)에 있으며, 이 저장소의 이력에도 남아 있으므로 `git log --all -- <경로>`로 되짚을 수 있습니다.
