@@ -73,6 +73,11 @@ func _test_store() -> void:
 	_check(store.entries().size() == 3, "rejected rooms leave the list alone")
 	var reloaded := History.new("user://connect-history-unit.cfg")
 	_check(reloaded.entries() == store.entries(), "saved rooms survive a reload")
+	# The room key is a secret two workers share, like the server's own configuration, so the
+	# file is not left readable by everyone on the machine.
+	if OS.get_name() != "Windows":
+		var mode := FileAccess.get_unix_permissions(ProjectSettings.globalize_path(store.path))
+		_check((mode & 63) == 0, "the saved rooms are readable only by their owner (mode %d)" % mode)
 	var broken := FileAccess.open("user://connect-history-broken.cfg", FileAccess.WRITE)
 	broken.store_string("this is not a config file\n")
 	broken.close()

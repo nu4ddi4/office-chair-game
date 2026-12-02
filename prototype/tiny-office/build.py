@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build the Tiny Office test clients and headless server with Godot 4.7.2."""
+"""Build the SMALL BUSINESS clients and headless server with Godot 4.7.2."""
 
 import argparse
 import hashlib
@@ -13,14 +13,25 @@ import tempfile
 import zipfile
 
 PROJECT = Path(__file__).resolve().parent
-REPO = PROJECT.parent.parent
+LICENSES = PROJECT / "licenses"
 VERSION = "4.7.2.stable"
 PACKAGE_NAME = "tiny-office"
+MAINTAINER = "SMALL BUSINESS contributors <95563468+nu4ddi4@users.noreply.github.com>"
 DISTRIBUTIONS = {
     "server": ("Linux Server", "tiny-office-server", ".tar.gz"),
     "linux": ("Linux Client", "tiny-office", ".tar.gz"),
     "windows": ("Windows Client", "TinyOffice.exe", ".zip"),
 }
+## Files a build may leave in dist/. Only these are cleaned, so anything else a user keeps there
+## is left alone.
+ARTIFACT_NAMES = (
+    "TinyOffice-Linux.tar.gz",
+    "TinyOffice-Linux-Server.tar.gz",
+    "TinyOffice-Windows.zip",
+    "TinyOffice.exe",
+    "install-linux.sh",
+    "SHA256SUMS.txt",
+)
 
 
 def godot(executable, *args, env=None):
@@ -52,6 +63,16 @@ def template_environment(templates, work):
     return {**os.environ, "XDG_DATA_HOME": str(data)}
 
 
+## The notices shipped with a package: this game, the engine with its bundled third-party
+## components, and the Korean font, which only the clients bundle.
+def notices_for(kind):
+    notices = (LICENSES / "GAME.txt").read_bytes()
+    notices += b"\n\n" + (LICENSES / "ENGINE.txt").read_bytes()
+    if kind != "server":
+        notices += b"\n\n" + (LICENSES / "OFL.txt").read_bytes()
+    return notices
+
+
 def archive_distribution(kind, executable, work, output):
     _, executable_name, extension = DISTRIBUTIONS[kind]
     folder = {"server": "TinyOffice-Linux-Server", "linux": "TinyOffice-Linux", "windows": "TinyOffice-Windows"}[kind]
@@ -59,12 +80,9 @@ def archive_distribution(kind, executable, work, output):
     bundle.mkdir()
     shutil.copy2(executable, bundle / executable_name)
     shutil.copy2(PROJECT / "README.md", bundle / "README.md")
-    engine_notice = (REPO / "godot" / "LICENSES.txt").read_bytes()
-    notices = engine_notice
+    notices = notices_for(kind)
     if kind == "server":
         shutil.copy2(PROJECT / "server.example.cfg", bundle / "server.example.cfg")
-    else:
-        notices += b"\n\n" + (REPO / "godot" / "assets" / "fonts" / "OFL.txt").read_bytes()
     if kind == "windows":
         shutil.copy2(PROJECT / "install-windows.cmd", bundle / "install-windows.cmd")
     (bundle / "LICENSES.txt").write_bytes(notices)
@@ -77,6 +95,23 @@ def archive_distribution(kind, executable, work, output):
         with tarfile.open(target, "w:gz") as archive:
             archive.add(bundle, arcname=folder)
     return target
+
+
+def control_text(version, installed_kib):
+    """The DEBIAN/control body. Kept separate so the packaging test can read it without dpkg."""
+    return f"""Package: {PACKAGE_NAME}
+Version: {version}
+Architecture: amd64
+Maintainer: {MAINTAINER}
+Section: games
+Priority: optional
+Installed-Size: {installed_kib}
+Depends: libc6, libgcc-s1, libstdc++6, libfontconfig1, libx11-6, libxcursor1, libxinerama1, libxrandr2, libxi6, libxrender1, libasound2t64 | libasound2, libpulse0, libgl1, libvulkan1, libwayland-client0, libwayland-cursor0, libwayland-egl1, libxkbcommon0
+Recommends: libgl1-mesa-dri, libegl1
+Description: SMALL BUSINESS cooperative office-shift prototype
+ Two tiny workers carry a USB drive and a stack of papers across a desk
+ for three rounds in a row.
+"""
 
 
 def build_deb(bundle, work):
@@ -105,21 +140,7 @@ def build_deb(bundle, work):
 
     control = staging / "DEBIAN/control"
     control.parent.mkdir()
-    control.write_text(
-        f"""Package: {PACKAGE_NAME}
-Version: {version}
-Architecture: amd64
-Maintainer: Tiny Office contributors <95563468+nu4ddi4@users.noreply.github.com>
-Section: games
-Priority: optional
-Installed-Size: {(installed_size + 1023) // 1024}
-Depends: libc6, libgcc-s1, libstdc++6, libfontconfig1, libx11-6, libxcursor1, libxinerama1, libxrandr2, libxi6, libxrender1, libasound2t64 | libasound2, libpulse0, libgl1, libvulkan1, libwayland-client0, libwayland-cursor0, libwayland-egl1, libxkbcommon0
-Recommends: libgl1-mesa-dri, libegl1
-Description: Tiny Office two-player cooperative prototype
- Two tiny people work together to escape an office.
-""",
-        encoding="utf-8",
-    )
+    control.write_text(control_text(version, (installed_size + 1023) // 1024), encoding="utf-8")
     # A restrictive build umask must not limit access to installed directories.
     for directory in (staging, *(path for path in staging.rglob("*") if path.is_dir())):
         directory.chmod(0o755)
@@ -127,6 +148,38 @@ Description: Tiny Office two-player cooperative prototype
     package = work / f"{PACKAGE_NAME}_{version}_amd64.deb"
     subprocess.run(["dpkg-deb", "--root-owner-group", "--build", staging, package], check=True)
     return package
+
+
+def clean_distribution(output):
+    """Delete the artifacts an earlier build left in dist/.
+
+    Only known artifact names are removed, so a file a user keeps there survives. Without this
+    a stale package from an older version would be listed in this build's SHA256SUMS.txt and
+    uploaded with it.
+    """
+    removed = []
+    for pattern in (f"{PACKAGE_NAME}_*_amd64.deb", *ARTIFACT_NAMES):
+        for path in sorted(output.glob(pattern)):
+            if path.is_file():
+                path.unlink()
+                removed.append(path.name)
+    return removed
+
+
+def publish_artifacts(artifacts, output):
+    """Move exactly the files this run produced into dist/ and write their checksums."""
+    published = []
+    for artifact in artifacts:
+        target = output / artifact.name
+        if artifact != target:
+            artifact.replace(target)
+        published.append(target)
+    published.sort(key=lambda path: path.name)
+    (output / "SHA256SUMS.txt").write_text("".join(
+        f"{hashlib.sha256(path.read_bytes()).hexdigest()}  {path.name}\n" for path in published
+    ), encoding="ascii")
+    print("Built " + ", ".join(path.name for path in published), flush=True)
+    return published
 
 
 def main():
@@ -146,6 +199,7 @@ def main():
     chosen = list(DISTRIBUTIONS) if args.target == "all" else [args.target]
     output = PROJECT / "dist"
     output.mkdir(exist_ok=True)
+    clean_distribution(output)
     with tempfile.TemporaryDirectory(prefix="pack-", dir=output) as temporary:
         work = Path(temporary)
         stage = work / "source"
@@ -158,7 +212,7 @@ def main():
         if any(kind != "server" for kind in chosen):
             generated = stage / "generated"
             generated.mkdir()
-            shutil.copy2(REPO / "godot" / "assets" / "fonts" / "NotoSansKR.ttf", generated / "NotoSansKR.ttf")
+            shutil.copy2(PROJECT / "assets" / "fonts" / "NotoSansKR.ttf", generated / "NotoSansKR.ttf")
         env = template_environment(args.templates, work)
         godot(args.godot, "--headless", "--path", str(stage), "--editor", "--import", "--quit", env=env)
         artifacts = []
@@ -178,17 +232,7 @@ def main():
                 installer = work / "install-linux.sh"
                 shutil.copy2(PROJECT / installer.name, installer)
                 artifacts.append(installer)
-        for artifact in artifacts:
-            artifact.replace(output / artifact.name)
-    published = sorted(
-        path for path in output.iterdir()
-        if path.is_file() and (path.name.endswith((".tar.gz", ".zip", ".deb"))
-                               or path.name in ("TinyOffice.exe", "install-linux.sh"))
-    )
-    (output / "SHA256SUMS.txt").write_text("".join(
-        f"{hashlib.sha256(path.read_bytes()).hexdigest()}  {path.name}\n" for path in published
-    ), encoding="ascii")
-    print("Built " + ", ".join(path.name for path in published), flush=True)
+        publish_artifacts(artifacts, output)
 
 
 if __name__ == "__main__":

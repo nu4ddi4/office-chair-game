@@ -16,3 +16,23 @@
 - 배포 대상은 Windows x64 클라이언트, Debian·Ubuntu amd64 클라이언트, Linux amd64 헤드리스 서버입니다. `prototype/tiny-office/build.py`에서 패키지와 SHA-256 목록을 생성합니다.
 - 패키징을 변경하면 해당 대상을 다시 빌드하고, Debian 패키지는 설치·실행·제거를 확인합니다. 네트워크나 게임 동작을 변경하면 서버와 두 클라이언트로 관련 동작을 확인합니다.
 - GitHub Actions 변경은 `actionlint`, 문서 변경은 링크와 `git diff --check`를 확인합니다.
+
+## 검증
+
+Godot 4.7.2 stable 바이너리를 `--godot`으로 넘겨 아래를 모두 돌립니다. 네 스위트 모두 헤드리스이며 네트워크는 루프백만 씁니다.
+
+```sh
+python3 prototype/tiny-office/tests/test_gameplay.py --godot /path/to/godot
+python3 prototype/tiny-office/tests/test_gameplay_ux.py --godot /path/to/godot
+python3 prototype/tiny-office/tests/test_connect_history.py --godot /path/to/godot
+python3 prototype/tiny-office/tests/test_shift.py --godot /path/to/godot
+python3 prototype/tiny-office/tests/test_packaging.py
+```
+
+`test_packaging.py`는 Godot 없이 실행되며, 배포물의 `LICENSES.txt`·DEB `control`·`dist/` 정리를 확인합니다. 표시 이름을 바꾸거나 메타데이터를 고쳤으면 아래도 확인합니다.
+
+```sh
+desktop-file-validate prototype/tiny-office/tiny-office.desktop
+appstreamcli validate --no-net prototype/tiny-office/com.github.nu4ddi4.TinyOffice.metainfo.xml
+git diff --check
+```

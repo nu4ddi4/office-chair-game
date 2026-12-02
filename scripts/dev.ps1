@@ -64,7 +64,7 @@ if (Test-Path -LiteralPath $console) { $headless = $console }
 if ($Mode -eq 'play') {
     $generated = Join-Path $project 'generated'
     New-Item -ItemType Directory -Force $generated | Out-Null
-    Copy-Item -LiteralPath (Join-Path $Root 'godot\assets\fonts\NotoSansKR.ttf') -Destination $generated -Force
+    Copy-Item -LiteralPath (Join-Path $project 'assets\fonts\NotoSansKR.ttf') -Destination $generated -Force
     & $headless --headless --path $project --editor --import --quit
     if ($LASTEXITCODE -ne 0) { throw "Godot import failed with exit code $LASTEXITCODE." }
     Start-Process -FilePath $godot -ArgumentList @('--path', "`"$project`"")

@@ -29,6 +29,10 @@ def main():
             print(output)
             print(f"connect history test failed with exit code {result.returncode}")
             return 1
+        if "ERROR" in output:
+            print(output)
+            print("connect history test logged engine errors")
+            return 1
     print("CONNECT_HISTORY_TEST passed")
     return 0
 

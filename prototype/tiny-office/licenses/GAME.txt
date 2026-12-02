@@ -1,0 +1,7 @@
+SMALL BUSINESS (Tiny Office prototype)
+
+Original game code, procedural meshes and generated audio: nu4ddi4 small-business contributors.
+https://github.com/nu4ddi4/small-business
+
+Korean UI font: assets/fonts/NotoSansKR.ttf — Noto Sans KR, SIL Open Font License 1.1 (licenses/OFL.txt).
+Engine: Godot Engine, MIT and bundled third-party notices (licenses/ENGINE.txt).
