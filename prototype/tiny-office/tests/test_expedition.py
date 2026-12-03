@@ -74,10 +74,10 @@ def scenario(godot, root, role):
         if role == "primary":
             wait_for(primary, primary_log, "EXPEDITION_TEST checkpoint")
             partner = launch(stack, client + ["partner"], partner_log)
-            if partner.wait(timeout=55) != 0:
+            if partner.wait(timeout=100) != 0:
                 raise RuntimeError("Partner failed")
             saved_connection(root, "partner", port, key)
-        if primary.wait(timeout=55) != 0:
+        if primary.wait(timeout=100) != 0:
             raise RuntimeError("Primary client failed")
         saved_connection(root, "primary", port, key)
         logs = [path.read_text() for path in root.glob("*.log")]

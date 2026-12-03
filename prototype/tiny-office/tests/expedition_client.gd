@@ -47,9 +47,11 @@ func _test() -> void:
 			if not await _until(func(): return _shared()[1] == [true, true], "late partner seated"):
 				return
 
+	if role != "solo" and not await _clip_departure(int(arguments[0]), arguments[1]):
+		return
 	if not await _capture_and_retry():
 		return
-	if not await _quiet():
+	if not await _quiet(false):
 		return
 	if not await _until(func(): return results.has(1), "quiet route result"):
 		return
@@ -58,9 +60,7 @@ func _test() -> void:
 		return
 	print("EXPEDITION_TEST quiet after capture " + role)
 
-	if role != "partner":
-		game.request_expedition.rpc_id(1, game.expedition_id)
-	if not await _until(func(): return game.playing and game.expedition_id == 2 and _ready_state(), "replay starts"):
+	if not await _ready_for_replay(2):
 		return
 	if _progress() != Run.new().progress or game.slot != int(role == "partner"):
 		_fail("Replay did not reset the course and keep seats")
@@ -74,6 +74,8 @@ func _test() -> void:
 	if results[2] != [0, true]:
 		_fail("Clean run registered a capture")
 		return
+	if role != "solo" and not await _swapped_roles_and_departure():
+		return
 	print("EXPEDITION_TEST passed both routes " + role)
 	physics_frame.disconnect(_client_tick)
 	game.leave_room()
@@ -81,12 +83,67 @@ func _test() -> void:
 	await create_timer(0.15).timeout
 	quit()
 
+func _clip_departure(port: int, key: String) -> bool:
+	if role == "partner":
+		if not await _move(Office.CLIP):
+			return false
+		_interact()
+		if not await _until(func(): return _progress().clip == game.slot, "partner carries clip"):
+			return false
+		await create_timer(0.35).timeout
+		game.leave_room()
+		await create_timer(0.65).timeout
+		snapshot.clear()
+		snapshot_expedition = -1
+		game.connect_room("127.0.0.1", port, key)
+		return await _until(func(): return _ready_state() and _at_checkpoint(), "clip holder rejoins")
+	if not await _until(func(): return _progress().clip == 1, "clip was collected"):
+		return false
+	if not await _until(func(): return _progress().clip == Run.CLIP_AVAILABLE and not _shared()[1][1], "departed worker releases clip"):
+		return false
+	return await _until(func(): return _shared()[1][1], "partner returns")
+
+func _ready_for_replay(next: int) -> bool:
+	if role != "partner":
+		game.request_expedition.rpc_id(1, game.expedition_id)
+	if role != "solo":
+		if role == "primary":
+			game.request_expedition.rpc_id(1, game.expedition_id)
+		if not await _until(func(): return game.view.screen == "result" and game.view.replay_status.text == "다시 탐험 1/2", "first replay vote visible"):
+			return false
+		if role == "partner":
+			await create_timer(0.4).timeout
+			if game.view.screen != "result" or game.view.replay_button.disabled:
+				_fail("Other worker's vote changed the second worker's readiness")
+				return false
+			game.request_expedition.rpc_id(1, game.expedition_id)
+	return await _until(func(): return game.playing and game.expedition_id == next and _ready_state(), "replay starts")
+
+func _swapped_roles_and_departure() -> bool:
+	if not await _ready_for_replay(3):
+		return false
+	if not await _climb_to_desk():
+		return false
+	if not await _quiet(true):
+		return false
+	if not await _until(func(): return results.has(3) and results[3] == [0, true], "swapped roles complete the quiet route"):
+		return false
+	if role == "primary":
+		game.request_expedition.rpc_id(1, game.expedition_id)
+	if not await _until(func(): return game.view.screen == "result" and game.view.replay_status.text == "다시 탐험 1/2", "ready before coworker leaves"):
+		return false
+	if role == "partner":
+		return true
+	return await _until(func(): return game.playing and game.expedition_id == 4 and _ready_state() and _shared()[1] == [true, false], "remaining ready player starts when coworker leaves")
+
 func _climb_to_desk() -> bool:
 	if not await _move(Vector3(-1.34, 0.0, 0.0)):
 		return false
 	if not await _move(Vector3(-1.10, 0.105, 0.0), true):
 		return false
-	if not await _move(Vector3(-0.80, 0.22, 0.0), true):
+	if not await _move(Vector3(-0.8, 0.22, 0.0), true):
+		return false
+	if not await _move(Vector3(-0.704, 0.22, 0.0)):
 		return false
 	if role != "partner" and not _progress().drawer:
 		if not await _until(func(): return game.view.current_help.text.contains("서랍 당기기"), "drawer prompt"):
@@ -105,9 +162,11 @@ func _capture_and_retry() -> bool:
 		if not await _move(Office.TRAY_HANDLE):
 			return false
 		_interact()
-		if not await _until(func(): return _progress().chase == Run.Chase.WARNING, "tray warning"):
+		if not await _until(func(): return _progress().chase == Run.Chase.ARMED, "tray armed"):
 			return false
-		if not await _move(Vector3(0.55, 0.472, Office.LOUD_Z)):
+		if not await _move(Vector3(0.58, Office.tray_height(0.58), Office.LOUD_Z)):
+			return false
+		if not await _until(func(): return _progress().chase == Run.Chase.WARNING, "first step starts warning"):
 			return false
 	if not await _until(func(): return _progress().retries == 1 and _at_checkpoint(), "capture returns everyone to desk"):
 		return false
@@ -117,25 +176,33 @@ func _capture_and_retry() -> bool:
 		return false
 	return true
 
-func _quiet() -> bool:
-	if role != "partner":
+func _quiet(swapped: bool) -> bool:
+	var turns_board := (role == "partner") == swapped
+	if turns_board:
 		if not await _move(Office.BOARD_HANDLE):
 			return false
-		_interact()
-		if not await _until(func(): return _progress().turned and not _progress().fixed, "turn board without clip"):
+		if role != "solo" and not await _until(func(): return snapshot[0][1 - game.slot][0].distance_to(Office.BOARD_NOTCH) < 0.08, "coworker stands at the notch"):
 			return false
 		_interact()
-		if not await _until(func(): return _progress().fixed, "fix board in notch"):
+		if not await _until(func(): return _progress().turned, "turn board without clip"):
 			return false
-	else:
+	if role == "solo" or not turns_board:
+		if not await _move(Office.BOARD_NOTCH):
+			return false
+		if not await _until(func(): return _progress().turned, "board ready at notch"):
+			return false
+		_interact()
+	if not await _until(func(): return _progress().fixed, "fix board in notch"):
+		return false
+	if role == "partner" and not swapped:
 		if not await _until(func(): return Run.on_shelf(snapshot[0][0][0]), "first worker on shelf"):
 			return false
-		await create_timer(0.65).timeout
+		await create_timer(0.8).timeout
 		if not game.playing:
-			_fail("The stop button finished the expedition before both players reached the shelf")
+			_fail("The stop button finished before both players reached the shelf")
 			return false
-		if not await _move(Office.BOARD_HANDLE):
-			return false
+	if not await _move(Office.BOARD_NOTCH):
+		return false
 
 	if not await _move(Vector3(1.014, 0.43, Office.QUIET_Z)):
 		return false
@@ -161,6 +228,10 @@ func _loud() -> bool:
 		_interact()
 	if not await _until(func(): return _progress().tray, "tray down for sprint"):
 		return false
+	await create_timer(5.15).timeout
+	if _progress().chase != Run.Chase.ARMED:
+		_fail("Waiting on the desk spent the chase")
+		return false
 	if not await _move(Vector3(1.23, 0.60, Office.LOUD_Z)):
 		return false
 	for step in [
@@ -170,7 +241,7 @@ func _loud() -> bool:
 	]:
 		if not await _move(step, true, role == "partner" and Run.on_shelf(step)):
 			return false
-	if _progress().chase not in [Run.Chase.PURSUING, Run.Chase.STOPPED]:
+	if _progress().chase not in [Run.Chase.WARNING, Run.Chase.PURSUING, Run.Chase.STOPPED]:
 		_fail("The noisy route did not start a chase")
 		return false
 	return await _reach_button()

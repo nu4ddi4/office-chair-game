@@ -5,7 +5,7 @@ const Runner = preload("res://runner.gd")
 const Run = preload("res://run.gd")
 const View = preload("res://view.gd")
 const ConnectHistory = preload("res://connect_history.gd")
-const PROTOCOL = "tiny-office-4"
+const PROTOCOL = "tiny-office-5"
 const DEFAULT_PORT = 30820
 const INPUT_CHANNEL = 1
 const STATE_CHANNEL = 2
@@ -20,6 +20,7 @@ var view: CanvasLayer
 var run
 var runners: Array = []
 var peer_ids: Array[int] = []
+var replay_ready: Array[int] = []
 var seats := [0, 0]
 var phase := Phase.LOBBY
 var elapsed := 0.0
@@ -203,6 +204,7 @@ func _peer_left(id: int) -> void:
 		return
 	auth_nonces.erase(id)
 	peer_ids.erase(id)
+	replay_ready.erase(id)
 	var seat := seats.find(id)
 	if seat >= 0:
 		seats[seat] = 0
@@ -214,6 +216,8 @@ func _peer_left(id: int) -> void:
 		_clear_runners()
 		run = null
 		seats = [0, 0]
+	elif phase == Phase.RESULT:
+		_update_replay()
 	elif phase == Phase.LOBBY:
 		for peer in peer_ids:
 			_send_room_status_to(peer)
@@ -226,7 +230,8 @@ func _send_room_status_to(id: int) -> void:
 			var seat := seats.find(id)
 			begin_expedition.rpc_id(id, expedition_id, seat, runners[seat].position, run.progress)
 		Phase.RESULT:
-			show_result.rpc_id(id, expedition_id, int(elapsed), run.progress.retries)
+			show_result.rpc_id(id, expedition_id, int(elapsed), run.progress.retries,
+				replay_ready.size(), peer_ids.size(), id in replay_ready)
 
 # A client can request status again after it finishes establishing its connection.
 @rpc("any_peer", "call_remote", "reliable")
@@ -267,11 +272,25 @@ func _connection_lost(message: String) -> void:
 func request_expedition(generation: int) -> void:
 	if not server_mode or generation != expedition_id or phase == Phase.PLAYING:
 		return
-	if multiplayer.get_remote_sender_id() in peer_ids:
+	var sender := multiplayer.get_remote_sender_id()
+	if sender not in peer_ids:
+		return
+	if phase == Phase.LOBBY:
 		_start_expedition()
+	elif sender not in replay_ready:
+		replay_ready.append(sender)
+		_update_replay()
+
+func _update_replay() -> void:
+	if replay_ready.size() == peer_ids.size():
+		_start_expedition()
+	else:
+		for peer in peer_ids:
+			_send_room_status_to(peer)
 
 func _start_expedition() -> void:
 	expedition_id += 1
+	replay_ready.clear()
 	elapsed = 0.0
 	server_frame = 0
 	longest_step_usec = 0
@@ -355,14 +374,16 @@ func begin_expedition(id: int, assignment: int, at: Vector3, progress: Dictionar
 	view.play_sound("start")
 
 @rpc("authority", "call_remote", "reliable")
-func show_result(id: int, seconds: int, retries: int) -> void:
+func show_result(id: int, seconds: int, retries: int, ready: int, participants: int, own_ready: bool) -> void:
 	_remember_connection()
 	if not playing and id == expedition_id and view.screen == "result":
+		view.update_replay(ready, participants, own_ready)
 		return
 	expedition_id = id
 	playing = false
 	_clear_runners()
 	view.show_result(seconds, retries)
+	view.update_replay(ready, participants, own_ready)
 	expedition_finished.emit(seconds, retries)
 
 @rpc("any_peer", "call_remote", "reliable")
@@ -426,7 +447,10 @@ func _active_seats() -> Array:
 	return seats.map(func(id): return id != 0)
 
 func _team_on_shelf(positions: Array, active: Array) -> bool:
-	return Run.all_on_shelf(positions, active, runners.map(func(actor): return actor.grounded))
+	return Run.all_on_shelf(positions, active, _grounded_seats())
+
+func _grounded_seats() -> Array:
+	return runners.map(func(actor): return actor.grounded)
 
 func _return_to_checkpoint(seat: int) -> void:
 	var actor = runners[seat]
@@ -464,11 +488,13 @@ func _server_step(delta: float) -> void:
 			_return_to_checkpoint(i)
 			actor.respawns += 1
 	var active := _active_seats()
-	if run.tick(delta, _runner_positions(), active):
+	var previous_chase: int = run.progress.chase
+	if run.tick(delta, _runner_positions(), active, _grounded_seats()):
 		for i in range(seats.size()):
 			if active[i]:
 				_return_to_checkpoint(i)
 				runners[i].respawns += 1
+	if previous_chase != run.progress.chase:
 		Run.apply_layout(office, run.progress)
 	server_frame += 1
 	if server_frame % 3 == 0:
@@ -556,14 +582,16 @@ func _show_respawn(actor, at: Vector3, count: int, progress: Dictionary, previou
 func _update_feedback(progress: Dictionary, previous: Dictionary, coworker: bool) -> void:
 	if previous.is_empty():
 		return
+	if progress.tray and not previous.tray:
+		view.play_sound("metal")
+	if progress.chase == Run.Chase.WARNING and previous.chase != Run.Chase.WARNING:
+		view.play_sound("warning")
 	if remote_visible != coworker:
 		view.notify("동료가 합류했습니다." if coworker else "동료가 방을 나갔습니다.")
 		view.play_sound("join" if coworker else "leave")
 	elif progress.checkpoint and not previous.checkpoint:
 		view.notify("책상 체크포인트에 도착했습니다.")
 		view.play_sound("deliver")
-	elif progress.chase == Run.Chase.WARNING and previous.chase != Run.Chase.WARNING:
-		view.play_sound("warning")
 	elif progress.fixed and not previous.fixed:
 		view.play_sound("deliver")
 	elif progress.drawer != previous.drawer or progress.turned != previous.turned or progress.clip != previous.clip:

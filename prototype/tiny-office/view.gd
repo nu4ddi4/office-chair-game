@@ -24,6 +24,8 @@ var clock_label: Label
 var objective: Label
 var coworker_label: Label
 var current_help: Label
+var replay_status: Label
+var replay_button: Button
 var feedback: Label
 var toast: Label
 var toast_left := 0.0
@@ -308,8 +310,15 @@ func show_result(seconds: int, retries: int) -> void:
 	_label(form, "비상 정지 완료", 39)
 	_label(form, "탐험 시간 %s · 청소기에 붙잡힌 횟수 %d" % [_time(seconds), retries], 17, MUTED)
 	play_sound("finish")
-	_button(form, "다시 탐험하기", func(): session.request_expedition.rpc_id(1, session.expedition_id))
+	replay_status = _label(form, "", 17, MUTED)
+	replay_button = _button(form, "다시 탐험하기", func(): session.request_expedition.rpc_id(1, session.expedition_id))
 	_button(form, "방 나가기", session.leave_room)
+
+func update_replay(ready: int, participants: int, own_ready: bool) -> void:
+	replay_status.visible = participants > 1
+	replay_status.text = "다시 탐험 %d/%d" % [ready, participants]
+	replay_button.disabled = own_ready
+	replay_button.text = "동료 기다리는 중" if own_ready else "다시 탐험하기"
 
 func show_play() -> void:
 	if screen != "play" and screen != "pause" and toast != null:
@@ -402,8 +411,10 @@ func update_expedition(progress: Dictionary, seconds: int, prompt: String, cowor
 	objective.text = "선반 위 비상 정지 버튼에 도착"
 	stage_label.text = "책상 체크포인트" if progress.checkpoint else "책상 아래"
 	match progress.chase:
+		Run.Chase.ARMED:
+			stage_label.text = "주의 · 금속판에 오르면 추격 시작"
 		Run.Chase.WARNING:
-			stage_label.text = "큰 소리 · 청소기가 켜집니다!"
+			stage_label.text = "청소기가 켜집니다! · 높은 선반으로"
 		Run.Chase.PURSUING:
 			stage_label.text = "추격 중 · 높은 선반으로!"
 	coworker_label.text = coworker
@@ -414,8 +425,10 @@ func update_expedition(progress: Dictionary, seconds: int, prompt: String, cowor
 		current_help.text = prompt
 	elif not progress.checkpoint:
 		current_help.text = "상자를 밟고 올라가 서랍 손잡이에 다가가세요."
-	elif progress.chase == Run.Chase.PURSUING:
+	elif progress.chase in [Run.Chase.WARNING, Run.Chase.PURSUING]:
 		current_help.text = "받침대를 건너 발판을 딛고 선반으로 올라가세요."
+	elif progress.turned and not progress.fixed:
+		current_help.text = "초록 판자 끝의 홈에서 길을 고정하세요."
 	elif not progress.fixed and not progress.tray:
 		current_help.text = "책상 위에서 초록 판자와 금속 받침대를 살펴보세요."
 	else:

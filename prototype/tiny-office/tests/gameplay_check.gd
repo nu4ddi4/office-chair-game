@@ -36,24 +36,36 @@ func _puzzle_rules() -> void:
 	var active := [true, false]
 	var bodies := [Office.START, Office.START]
 	_check(run.interact(0, Office.START, false) == Run.Action.NONE, "fixtures require proximity")
-	_check(run.interact(0, Office.DRAWER_HANDLE, false) == Run.Action.DRAWER, "drawer extends at its handle")
+	_check(run.interact(0, Vector3(-0.71, 0.22, 0.0), false) == Run.Action.DRAWER, "drawer extends at its handle")
 	_check(run.interact(0, Office.BOARD_HANDLE, false) == Run.Action.NONE, "board is unavailable before the checkpoint")
 	bodies[0] = Office.CHECKPOINT
-	run.tick(0.016, bodies, active)
+	run.tick(0.016, bodies, active, [true, true])
 	_check(run.progress.checkpoint, "entering the desk unlocks the shared checkpoint")
+	var solo := Run.new()
+	solo.progress.checkpoint = true
+	_check(solo.interact(0, Office.BOARD_NOTCH, false) == Run.Action.NONE, "notch requires the board to be turned")
+	solo.interact(0, Office.BOARD_HANDLE, false)
+	_check(solo.interact(0, Office.BOARD_HANDLE, false) == Run.Action.NONE, "turn lever cannot also secure the board")
+	_check(solo.interact(0, Office.BOARD_NOTCH, false) == Run.Action.FIX_BOARD, "solo can secure the board at the notch")
 	run.interact(0, Office.CLIP, false)
 	run.interact(0, Office.BOARD_HANDLE, false)
 	_check(run.progress.fixed and run.progress.clip == Run.CLIP_USED, "clip can turn and fasten the board in one action")
 	_check(run.progress.chase == Run.Chase.DORMANT, "fixing the board is quiet")
 
 	run.interact(0, Office.TRAY_HANDLE, false)
-	_check(run.progress.chase == Run.Chase.WARNING, "the tray triggers a warning before pursuit")
-	run.tick(Run.WARNING_SECONDS, bodies, active)
+	run.tick(5.1, bodies, active, [true, true])
+	_check(run.progress.chase == Run.Chase.ARMED, "waiting before crossing does not spend the chase")
+	bodies[0] = Vector3(0.55, Office.tray_height(0.55), Office.LOUD_Z)
+	run.tick(0.016, bodies, active, [false, true])
+	_check(run.progress.chase == Run.Chase.ARMED, "a player in the air has not stepped onto the tray")
+	run.tick(0.016, bodies, active, [true, true])
+	_check(run.progress.chase == Run.Chase.WARNING, "first grounded crossing starts a warning")
+	run.tick(Run.WARNING_SECONDS, bodies, active, [true, true])
 	_check(run.progress.chase == Run.Chase.PURSUING, "pursuit starts after the warning")
 	bodies[0] = Vector3(Office.CHASE_START + 0.24, 0.44, Office.QUIET_Z)
-	_check(not run.tick(0.24 / Run.CLEANER_SPEED, bodies, active), "the cleaner does not catch players on the quiet route")
+	_check(not run.tick(0.24 / Run.CLEANER_SPEED, bodies, active, [true, true]), "the cleaner does not catch players on the quiet route")
 	bodies[0].z = Office.LOUD_Z
-	_check(run.tick(0.016, bodies, active), "the cleaner catches a player in the noisy lane")
+	_check(run.tick(0.016, bodies, active, [true, true]), "the cleaner catches a player in the noisy lane")
 	_check(run.progress.retries == 1 and run.progress.drawer and run.progress.checkpoint, "capture retains the drawer and checkpoint")
 	_check(not run.progress.fixed and not run.progress.tray and run.progress.clip == Run.CLIP_AVAILABLE, "both routes and the clip are available again")
 

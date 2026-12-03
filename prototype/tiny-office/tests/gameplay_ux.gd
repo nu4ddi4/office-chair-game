@@ -40,18 +40,37 @@ func _test() -> void:
 	game.latest_state[0].checkpoint = true
 	game._apply_state(1.0 / 60.0)
 	game._process(0.016)
-	_check(view.stage_label.text.contains("청소기가 켜집니다"), "warning tells players why the cleaner starts")
-	_check(view.audio.counts.get("warning") == 1, "warning plays a cue")
+	_check(view.stage_label.text.contains("금속판에 오르면"), "arming tells players what starts the chase")
+	_check(view.audio.counts.get("metal") == 1, "tray deployment plays the metal cue")
+	_check(game.office.tray_warning.visible, "arming lights the warning lamp")
+	run.progress.chase = Run.Chase.WARNING
+	var bodies: Array = [
+		[Office.TRAY_HANDLE, Vector3.ZERO, Vector2.ZERO, true, 0, 0, 0],
+		[Office.START, Vector3.ZERO, Vector2.ZERO, true, 0, 0, 0],
+	]
+	game.received = [bodies, [run.progress.duplicate(), [true, true], 6, false]]
+	game._apply_state(1.0 / 60.0)
+	game._process(0.016)
+	_check(view.stage_label.text.contains("청소기가 켜집니다"), "first crossing warns the runners")
+	_check(view.audio.counts.get("warning") == 1, "first crossing plays a cue")
+	_check(game.office.drawer_handle.position == Office.DRAWER_GRIP, "grip is attached to drawer")
+	_check(game.office.drawer_handle.global_position.is_equal_approx(Office.DRAWER_HANDLE), "closed grip matches interaction point")
+	run.progress.drawer = true
+	Run.apply_layout(game.office, run.progress)
+	_check(game.office.drawer_handle.global_position.is_equal_approx(Office.DRAWER_OPEN + Office.DRAWER_GRIP), "open grip follows drawer")
 	_check(view.coworker_label.visible, "co-op HUD shows the teammate")
 	view.show_pause(true)
 	_check(view.overlay.visible and not view.hud.visible, "pause hides the HUD")
 	view.show_pause(false)
 	_check(not view.overlay.visible and view.hud.visible, "closing pause restores gameplay")
 
-	game.show_result(1, 12, 1)
+	game.show_result(1, 12, 1, 0, 2, false)
 	_check(view.screen == "result" and not view.hud.visible, "completion opens the result screen")
 	_check(view.audio.counts.get("finish") == 1, "result plays a cue")
 	_check(view.form.get_children().any(func(child): return child is Label and child.text.contains("00:12")), "result shows elapsed time")
+	game.show_result(1, 12, 1, 1, 2, true)
+	_check(view.replay_status.text == "다시 탐험 1/2" and view.replay_button.disabled, "ready worker sees the replay count and waits")
+	_check(view.audio.counts.get("finish") == 1, "ready updates keep the current result screen")
 	game.queue_free()
 	await process_frame
 	if errors == 0:
