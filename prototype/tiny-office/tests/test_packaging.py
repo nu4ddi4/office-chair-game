@@ -87,13 +87,13 @@ def test_control(build):
     check(text.startswith("Package: tiny-office\n"), "the package name is kept")
     check("Version: 0.2.0" in text, "the version comes from project.godot")
     check("Maintainer: SMALL BUSINESS contributors" in text, "the maintainer matches the product")
-    check("Description: SMALL BUSINESS cooperative office-shift prototype" in text,
+    check("Description: SMALL BUSINESS cooperative office climbing puzzle" in text,
           "the description names the product")
     check("Tiny Office" not in text and "escape an office" not in text,
           "the old product text is gone")
     check("Installed-Size: 12000" in text, "the installed size is written in KiB")
     lines = text.splitlines()
-    start = lines.index("Description: SMALL BUSINESS cooperative office-shift prototype")
+    start = lines.index("Description: SMALL BUSINESS cooperative office climbing puzzle")
     extended = lines[start + 1:]
     check(bool(extended) and all(line.startswith(" ") and line.strip() for line in extended),
           "the long description lines are indented continuation lines")

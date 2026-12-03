@@ -25,7 +25,7 @@ Godot 4.7.2 stable 바이너리를 `--godot`으로 넘겨 아래를 모두 돌�
 python3 prototype/tiny-office/tests/test_gameplay.py --godot /path/to/godot
 python3 prototype/tiny-office/tests/test_gameplay_ux.py --godot /path/to/godot
 python3 prototype/tiny-office/tests/test_connect_history.py --godot /path/to/godot
-python3 prototype/tiny-office/tests/test_shift.py --godot /path/to/godot
+python3 prototype/tiny-office/tests/test_expedition.py --godot /path/to/godot
 python3 prototype/tiny-office/tests/test_packaging.py
 ```
 

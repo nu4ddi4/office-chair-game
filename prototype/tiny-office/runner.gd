@@ -10,6 +10,7 @@ const JUMP_BUFFER_SECONDS = 0.10
 var direction = Vector2.ZERO
 var jumps = 0
 var step_id = 0
+var respawns := 0
 var body_visual: Node3D
 var leg_left: Node3D
 var leg_right: Node3D
@@ -58,10 +59,17 @@ func _part(at: Vector3, size: Vector3, color: Color, parent: Node3D) -> void:
 	parent.add_child(visual)
 	visual.position = at
 
-func move_input(axis: Vector2, jump: bool, delta: float, slow: bool) -> void:
-	var speed = SPEED * (0.45 if slow else 1.0)
-	velocity.x = axis.x * speed
-	velocity.z = axis.y * speed
+func place_at(at: Vector3) -> void:
+	position = at
+	velocity = Vector3.ZERO
+	direction = Vector2.ZERO
+	grounded = false
+	coyote = 0.0
+	jump_buffer = 0.0
+
+func move_input(axis: Vector2, jump: bool, delta: float) -> void:
+	velocity.x = axis.x * SPEED
+	velocity.z = axis.y * SPEED
 	if grounded and velocity.y <= 0.0:
 		coyote = COYOTE_SECONDS
 	else:

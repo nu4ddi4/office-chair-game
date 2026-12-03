@@ -2,8 +2,8 @@
 Type=Application
 Name=SMALL BUSINESS
 Name[ko]=스몰 비즈니스
-Comment=A desk-top office shift for two tiny workers
-Comment[ko]=작아진 두 직원이 책상 위 업무를 함께 처리하는 협동 게임
+Comment=A co-op office climbing puzzle for one or two players
+Comment[ko]=작아진 직원들이 사무실 선반에 오르는 1~2인 협동 퍼즐
 Exec=tiny-office
 Icon=tiny-office
 Terminal=false

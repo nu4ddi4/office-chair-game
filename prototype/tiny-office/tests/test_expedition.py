@@ -1,4 +1,4 @@
-"""Exercise the full shift with real local ENet connections and synthetic controls."""
+"""Exercise the both puzzle routes with real local ENet connections and synthetic controls."""
 
 import argparse
 from contextlib import ExitStack
@@ -62,38 +62,21 @@ def scenario(godot, root, role):
     config = root / "server.cfg"
     config.touch(mode=0o600)
     config.write_text(f'[server]\nbind_address="127.0.0.1"\nport={port}\nroom_key="{key}"\n')
-    base = [godot, "--headless", "--path", str(PROJECT), "--max-fps", "120"]
-    client = base + ["--script", "res://tests/shift_client.gd", "--", str(port), key]
+    base = [godot, "--headless", "--path", str(PROJECT), "--max-fps", "60"]
+    client = base + ["--script", "res://tests/expedition_client.gd", "--", str(port), key]
     with ExitStack() as stack:
         server_log = root / "server.log"
         primary_log = root / "primary.log"
         partner_log = root / "partner.log"
         server = launch(stack, base + ["--", "--server", "--config", str(config)], server_log)
         wait_for(server, server_log, "TINY_OFFICE_READY")
-        if role == "seat_two":
-            # The first worker starts alone, a second worker joins late, and the
-            # first one leaves at the start of round two. The late worker has to
-            # keep seat one for round three.
-            first = launch(stack, client + ["first"], primary_log)
-            wait_for(first, primary_log, "SHIFT_TEST solo_round")
-            second = launch(stack, client + ["seat_two"], partner_log)
-            if second.wait(timeout=60) != 0:
-                raise RuntimeError("Seat two client failed")
-            if first.wait(timeout=60) != 0:
-                raise RuntimeError("First client failed")
-            logs = [path.read_text() for path in root.glob("*.log")]
-            if any("ERROR:" in log for log in logs):
-                raise RuntimeError("Godot reported an error")
-            print(partner_log.read_text().strip())
-            return
         primary = launch(stack, client + [role], primary_log)
-        if role != "solo":
-            if role == "primary":
-                wait_for(primary, primary_log, "SHIFT_TEST solo_round")
-            partner_role = "partner" if role == "primary" else "coworker"
-            partner = launch(stack, client + [partner_role], partner_log)
+        if role == "primary":
+            wait_for(primary, primary_log, "EXPEDITION_TEST checkpoint")
+            partner = launch(stack, client + ["partner"], partner_log)
             if partner.wait(timeout=55) != 0:
                 raise RuntimeError("Partner failed")
+            saved_connection(root, "partner", port, key)
         if primary.wait(timeout=55) != 0:
             raise RuntimeError("Primary client failed")
         saved_connection(root, "primary", port, key)
@@ -107,8 +90,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--godot", default="godot")
     args = parser.parse_args()
-    for role in ("solo", "primary", "duo", "seat_two"):
-        with tempfile.TemporaryDirectory(prefix="small-business-shift-") as temp:
+    for role in ("solo", "primary"):
+        with tempfile.TemporaryDirectory(prefix="small-business-expedition-") as temp:
             root = Path(temp)
             try:
                 scenario(args.godot, root, role)

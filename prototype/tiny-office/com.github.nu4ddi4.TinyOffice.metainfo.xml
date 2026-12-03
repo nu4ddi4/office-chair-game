@@ -4,11 +4,11 @@
   <metadata_license>CC0-1.0</metadata_license>
   <name>SMALL BUSINESS</name>
   <name xml:lang="ko">스몰 비즈니스</name>
-  <summary>A desk-top office shift for two tiny workers</summary>
-  <summary xml:lang="ko">작아진 두 직원이 책상 위 업무를 함께 처리하는 협동 게임</summary>
+  <summary>A co-op office climbing puzzle for one or two players</summary>
+  <summary xml:lang="ko">작아진 직원들이 사무실 선반에 오르는 1~2인 협동 퍼즐</summary>
   <description>
-    <p>Two tiny workers carry a blue USB drive and a stack of papers across a desk and finish three rounds of office work together.</p>
-    <p xml:lang="ko">파란 USB와 서류 묶음을 책상 건너편 표식까지 옮기며 세 판의 근무를 함께 마칩니다.</p>
+    <p>Climb from underneath a desk to the emergency stop button on a high shelf. Use a plank to cross quietly, or lower a metal tray to make a ramp and outrun the cleaner.</p>
+    <p xml:lang="ko">책상 아래에서 출발해 높은 선반의 비상 정지 버튼에 도착합니다. 판자를 고정해 조용히 건너거나, 금속 받침대를 내리고 청소기를 피해 올라갑니다.</p>
   </description>
   <launchable type="desktop-id">tiny-office.desktop</launchable>
   <categories>

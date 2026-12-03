@@ -1,86 +1,128 @@
 extends Node3D
 
-const DESK_TOP = 0.80
-const START = Vector3(0, DESK_TOP + 0.005, 0.30)
-const SPAWNS = [
-	[Vector3(-0.70, 0.85, 0.16), Vector3(0.64, 0.85, 0.04)],
-	[Vector3(0.65, 0.85, 0.22), Vector3(-0.65, 0.85, -0.04)],
-]
-const DESTINATIONS = [Vector3(0.57, 0.818, -0.31), Vector3(-0.48, 0.817, -0.32)]
-const GOAL_MARKERS = [Vector3(0.15, 0.008, 0.13), Vector3(0.25, 0.008, 0.19)]
-const SIZES = [Vector3(0.073, 0.018, 0.036), Vector3(0.13, 0.022, 0.095)]
-const COLORS = [Color("#256ea7"), Color("#f4df89")]
+const START := Vector3(-1.52, 0.005, 0.0)
+const CHECKPOINT := Vector3(-0.22, 0.435, 0.0)
+const DRAWER_HANDLE := Vector3(-0.73, 0.22, 0.0)
+const BOARD_HANDLE := Vector3(0.22, 0.43, -0.38)
+const TRAY_HANDLE := Vector3(0.22, 0.43, 0.38)
+const CLIP := Vector3(-0.13, 0.43, -0.40)
+const STOP_BUTTON := Vector3(2.25, 0.87, 0.0)
+const QUIET_Z := -0.38
+const LOUD_Z := 0.38
+const SHELF_START := 1.79
+const TRAY_END := 1.26
+const CHASE_START := 0.12
+const CHASE_END := SHELF_START + 0.04
 
-var props: Array[Node3D] = []
+const WOOD := Color("#bf895a")
+const GREEN := Color("#89cabe")
+const METAL := Color("#b1c2cc")
+const RED := Color("#df4e46")
+
+var drawer: StaticBody3D
+var bridge: StaticBody3D
+var ramp: StaticBody3D
+var board: MeshInstance3D
+var tray: MeshInstance3D
+var clip: MeshInstance3D
+var cleaner: MeshInstance3D
 
 func build(graphics: bool) -> void:
-	_solid(Vector3(0, 0.76, 0), Vector3(1.90, 0.08, 1.10), Color("#bf895a"), graphics)
-	_solid(Vector3(0.61, 0.92, -0.48), Vector3(0.39, 0.24, 0.10), Color("#364b4c"), graphics)
+	_platform(-1.45, 0.0, 0.0, 1.34, 1.12, Color("#827a69"), graphics)
+	_platform(-1.13, 0.105, 0.0, 0.27, 0.41, WOOD, graphics)
+	_platform(-0.84, 0.22, 0.0, 0.30, 0.40, WOOD, graphics)
+	_platform(-0.035, 0.43, 0.0, 0.77, 1.18, WOOD, graphics)
+
+	drawer = _platform(-0.545, 0.33, 0.0, 0.27, 0.36, WOOD.lightened(0.27), graphics)
+	bridge = _platform(0.64, 0.43, QUIET_Z, 0.61, 0.29, GREEN, graphics)
+	var angle := atan2(0.17, TRAY_END - 0.32)
+	var length := Vector2(TRAY_END - 0.32, 0.17).length()
+	ramp = _solid(Vector3((0.32 + TRAY_END) / 2, 0.515, LOUD_Z), Vector3(length, 0.045, 0.33), METAL, graphics)
+	ramp.rotation.z = angle
+	ramp.position -= ramp.basis.y * 0.0225
+
+	_platform(1.025, 0.43, QUIET_Z, 0.20, 0.31, GREEN, graphics)
+	_platform(1.225, 0.54, QUIET_Z, 0.22, 0.31, GREEN, graphics)
+	_platform(1.43, 0.65, QUIET_Z, 0.24, 0.31, GREEN, graphics)
+	_platform(1.655, 0.76, QUIET_Z, 0.27, 0.31, GREEN, graphics)
+	_platform(1.335, 0.60, LOUD_Z, 0.18, 0.34, METAL, graphics)
+	_platform(1.46, 0.72, LOUD_Z, 0.24, 0.34, METAL, graphics)
+	_platform(1.665, 0.82, LOUD_Z, 0.24, 0.34, METAL, graphics)
+	_platform(2.105, 0.87, 0.0, 0.63, 1.20, WOOD, graphics)
+
 	if graphics:
-		_box(self, Vector3(0.61, 0.95, -0.426), Vector3(0.32, 0.14, 0.008), Color("#89cabe"))
-		_box(self, DESTINATIONS[0] - Vector3.UP * 0.014, GOAL_MARKERS[0], COLORS[0])
-		_box(self, DESTINATIONS[1] - Vector3.UP * 0.014, GOAL_MARKERS[1], COLORS[1])
-		_box(self, Vector3(0, -0.02, 0), Vector3(10, 0.04, 8), Color("#827a69"))
-		var light = DirectionalLight3D.new()
-		light.rotation_degrees = Vector3(-57, -30, 0)
-		light.light_energy = 1.15
-		light.shadow_enabled = true
-		add_child(light)
-		var world = WorldEnvironment.new()
-		world.environment = Environment.new()
-		world.environment.background_mode = Environment.BG_COLOR
-		world.environment.background_color = Color("#435b59")
-		world.environment.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-		world.environment.ambient_light_color = Color("#e3e9dc")
-		world.environment.ambient_light_energy = 0.7
-		add_child(world)
-	for i in range(SIZES.size()):
-		var prop: Node3D
-		if graphics:
-			prop = Node3D.new()
-			_box(prop, Vector3.ZERO, SIZES[i], COLORS[i])
-			if i == 0:
-				_box(prop, Vector3(0.043, 0, 0), Vector3(0.018, 0.012, 0.028), Color("#d1d9dc"))
-		else:
-			var body = RigidBody3D.new()
-			body.collision_layer = 2
-			body.collision_mask = 3
-			body.mass = 0.06 if i == 0 else 0.12
-			body.continuous_cd = true
-			_attach_collision(body, SIZES[i])
-			prop = body
-		add_child(prop)
-		props.append(prop)
-		prop.position = SPAWNS[0][i]
+		_box(self, Vector3(-0.423, 0.35, 0), Vector3(0.025, 0.034, 0.18), METAL)
+		board = _box(self, Vector3(0.18, 0.458, -0.25), Vector3(0.045, 0.045, 0.61), GREEN)
+		tray = _box(self, Vector3(0.25, 0.485, LOUD_Z), Vector3(0.080, 0.11, 0.33), METAL)
+		clip = _box(self, CLIP + Vector3.UP * 0.017, Vector3(0.046, 0.034, 0.06), Color("#e6c15c"))
+		_box(self, Vector3(-0.18, 0.432, 0), Vector3(0.25, 0.004, 0.24), GREEN)
+		_box(self, Vector3(2.36, 0.995, 0), Vector3(0.084, 0.25, 0.34), Color("#364b4c"))
+		_box(self, Vector3(2.30, 1.04, 0), Vector3(0.06, 0.15, 0.22), RED)
+		_box(self, Vector3(2.415, 0.41, 0), Vector3(0.06, 0.82, 1.18), WOOD.darkened(0.2))
+		cleaner = _box(self, Vector3.ZERO, Vector3(0.16, 0.14, 0.27), RED)
+		_box(cleaner, Vector3(0.06, 0.045, 0), Vector3(0.062, 0.08, 0.14), Color("#ffc47a"))
+		_build_lighting()
+	apply_layout(false, false, false, false, true, false, CHASE_START)
 
-## Footprint of the drawn destination marker, so the goal check and the picture
-## always cover the same rectangle.
-static func goal_half_extents(index: int) -> Vector2:
-	var marker: Vector3 = GOAL_MARKERS[index]
-	return Vector2(marker.x, marker.z) * 0.5
+func apply_layout(drawer_open: bool, board_turned: bool, board_fixed: bool, tray_down: bool, clip_available: bool, chasing: bool, chase_x: float) -> void:
+	drawer.position.x = -0.545 if drawer_open else -0.25
+	bridge.collision_layer = int(board_fixed)
+	ramp.collision_layer = int(tray_down)
+	if board == null:
+		return
+	bridge.visible = board_fixed
+	ramp.visible = tray_down
+	board.visible = not board_fixed
+	board.rotation.y = PI / 2.0 if board_turned else 0.0
+	board.position = Vector3(0.28, 0.475, QUIET_Z) if board_turned else Vector3(0.18, 0.458, -0.25)
+	tray.visible = not tray_down
+	clip.visible = clip_available
+	cleaner.visible = chasing
+	var climb := clampf((chase_x - 0.32) / (TRAY_END - 0.32), 0.0, 1.0)
+	var height := 0.43 + 0.17 * climb
+	if chase_x >= 1.36:
+		height = 0.72 if chase_x < 1.56 else 0.82
+	cleaner.position = Vector3(chase_x, height + 0.07, LOUD_Z)
 
-func _solid(at: Vector3, size: Vector3, color: Color, graphics: bool) -> void:
-	var body = StaticBody3D.new()
+func _platform(x: float, top: float, z: float, length: float, width: float, color: Color, graphics: bool) -> StaticBody3D:
+	return _solid(Vector3(x, top - 0.035, z), Vector3(length, 0.07, width), color, graphics)
+
+func _solid(at: Vector3, size: Vector3, color: Color, graphics: bool) -> StaticBody3D:
+	var body := StaticBody3D.new()
 	body.position = at
-	_attach_collision(body, size)
+	var collider := CollisionShape3D.new()
+	var shape := BoxShape3D.new()
+	shape.size = size
+	collider.shape = shape
+	body.add_child(collider)
 	add_child(body)
 	if graphics:
 		_box(body, Vector3.ZERO, size, color)
+	return body
 
-func _attach_collision(body: CollisionObject3D, size: Vector3) -> void:
-	var shape = BoxShape3D.new()
-	shape.size = size
-	var collider = CollisionShape3D.new()
-	collider.shape = shape
-	body.add_child(collider)
-
-func _box(parent: Node3D, at: Vector3, size: Vector3, color: Color) -> void:
-	var box = BoxMesh.new()
+func _box(parent: Node3D, at: Vector3, size: Vector3, color: Color) -> MeshInstance3D:
+	var box := BoxMesh.new()
 	box.size = size
-	var material = StandardMaterial3D.new()
+	var material := StandardMaterial3D.new()
 	material.albedo_color = color
-	var visual = MeshInstance3D.new()
+	var visual := MeshInstance3D.new()
 	visual.mesh = box
 	visual.material_override = material
 	visual.position = at
 	parent.add_child(visual)
+	return visual
+
+func _build_lighting() -> void:
+	var light := DirectionalLight3D.new()
+	light.rotation_degrees = Vector3(-57, -30, 0)
+	light.light_energy = 1.15
+	light.shadow_enabled = true
+	add_child(light)
+	var world := WorldEnvironment.new()
+	world.environment = Environment.new()
+	world.environment.background_mode = Environment.BG_COLOR
+	world.environment.background_color = Color("#435b59")
+	world.environment.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+	world.environment.ambient_light_color = Color("#e3e9dc")
+	world.environment.ambient_light_energy = 0.7
+	add_child(world)

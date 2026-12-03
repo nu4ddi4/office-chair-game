@@ -108,9 +108,9 @@ Priority: optional
 Installed-Size: {installed_kib}
 Depends: libc6, libgcc-s1, libstdc++6, libfontconfig1, libx11-6, libxcursor1, libxinerama1, libxrandr2, libxi6, libxrender1, libasound2t64 | libasound2, libpulse0, libgl1, libvulkan1, libwayland-client0, libwayland-cursor0, libwayland-egl1, libxkbcommon0
 Recommends: libgl1-mesa-dri, libegl1
-Description: SMALL BUSINESS cooperative office-shift prototype
- Two tiny workers carry a USB drive and a stack of papers across a desk
- for three rounds in a row.
+Description: SMALL BUSINESS cooperative office climbing puzzle
+ One or two tiny workers climb from beneath a desk to a high shelf,
+ crossing a quiet plank or outrunning a cleaner along a metal ramp.
 """
 
 

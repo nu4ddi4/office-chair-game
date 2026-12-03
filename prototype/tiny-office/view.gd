@@ -8,6 +8,7 @@ const MUTED = Color("#4c6159")
 const DARK_GLASS = Color(0.084, 0.151, 0.14, 0.93)
 const LIGHT_TEXT = Color("#faf4df")
 const Audio = preload("res://audio.gd")
+const Run = preload("res://run.gd")
 
 var session: Node3D
 var camera: Camera3D
@@ -26,10 +27,7 @@ var current_help: Label
 var feedback: Label
 var toast: Label
 var toast_left := 0.0
-var countdown_label: Label
-var countdown_left := 0.0
 var audio
-var tasks_complete: Array = [false, false]
 var address = "127.0.0.1"
 var port = "30820"
 var room = ""
@@ -142,8 +140,6 @@ func _clear_form() -> void:
 	for child in form.get_children():
 		form.remove_child(child)
 		child.queue_free()
-	countdown_label = null
-	countdown_left = 0.0
 	overlay.show()
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 
@@ -295,44 +291,30 @@ func show_wait(message: String) -> void:
 	_label(form, message, 16, MUTED).autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_button(form, "연결 취소", session.leave_room)
 
-func show_lobby(participants: int, late: bool) -> void:
-	screen = "waiting_round" if late else "lobby"
+func show_lobby(participants: int) -> void:
+	screen = "lobby"
 	_clear_form()
 	hud.hide()
-	_label(form, "근무 대기실", 36)
+	_label(form, "탐험 대기실", 36)
 	_label(form, "참가자 %d/2" % participants, 17, MUTED)
-	if late:
-		_label(form, "현재 진행 중인 판이 끝나면 합류합니다.", 16, MUTED)
-	else:
-		_label(form, "혼자 시작하거나 동료를 기다릴 수 있습니다.", 16, MUTED)
-		_button(form, "근무 시작", func(): session.request_shift.rpc_id(1, session.round_id))
+	_label(form, "혼자 시작하거나 동료를 기다릴 수 있습니다.", 16, MUTED)
+	_button(form, "탐험 시작", func(): session.request_expedition.rpc_id(1, session.expedition_id))
 	_button(form, "방 나가기", session.leave_room)
 
-## The round result, with the seconds left before the next round when the server knows them.
-## A worker who joins while a round is being shown gets the time actually left instead of a
-## fresh intermission.
-func show_result(number: int, final: bool, seconds: int, total: int, remaining := -1) -> void:
-	screen = "shift_result" if final else "round_result"
+func show_result(seconds: int, retries: int) -> void:
+	screen = "result"
 	_clear_form()
 	hud.hide()
-	_label(form, "퇴근" if final else "근무 %d/%d 완료" % [number, session.SHIFT_ROUNDS], 39)
-	_label(form, "완료한 업무 %d개 · 근무 시간 %s" % [total, _time(seconds)], 17, MUTED)
-	if final:
-		play_sound("shift")
-		_button(form, "새 근무조 시작", func(): session.request_shift.rpc_id(1, session.round_id))
-	else:
-		play_sound("round")
-		countdown_left = float(remaining) if remaining >= 0 else float(session.INTERMISSION_SECONDS)
-		countdown_label = _label(form, _countdown_text(), 17, ACCENT)
+	_label(form, "비상 정지 완료", 39)
+	_label(form, "탐험 시간 %s · 청소기에 붙잡힌 횟수 %d" % [_time(seconds), retries], 17, MUTED)
+	play_sound("finish")
+	_button(form, "다시 탐험하기", func(): session.request_expedition.rpc_id(1, session.expedition_id))
 	_button(form, "방 나가기", session.leave_room)
-
-func _countdown_text() -> String:
-	var left := ceili(maxf(countdown_left, 0.0))
-	if left <= 0:
-		return "다음 판이 곧장 시작됩니다."
-	return "다음 판까지 %d초" % left
 
 func show_play() -> void:
+	if screen != "play" and screen != "pause" and toast != null:
+		toast.hide()
+		toast_left = 0.0
 	screen = "play"
 	overlay.hide()
 	hud.show()
@@ -346,11 +328,11 @@ func show_pause(pause: bool) -> void:
 	_clear_form()
 	hud.hide()
 	_label(form, "조작 일시 중지", 33)
-	_label(form, "근무는 계속 진행됩니다.", 16, MUTED)
+	_label(form, "탐험은 계속 진행됩니다.", 16, MUTED)
 	_button(form, "돌아가기", func(): session.suppress_input = false; show_play())
 	_button(form, "방 나가기", session.leave_room)
 
-## Short message over the play area, such as a finished task or a fallen worker.
+## Short notification over the play area.
 func notify(text: String) -> void:
 	if toast == null:
 		return
@@ -362,16 +344,11 @@ func play_sound(cue: String) -> void:
 	if audio != null:
 		audio.play(cue)
 
-## Runs every frame from the session: fades the toast and counts down to the next round.
 func tick(delta: float) -> void:
 	if toast_left > 0.0:
 		toast_left -= delta
 		if toast_left <= 0.0 and toast != null:
 			toast.hide()
-	if countdown_left > 0.0:
-		countdown_left = maxf(countdown_left - delta, 0.0)
-		if countdown_label != null and is_instance_valid(countdown_label):
-			countdown_label.text = _countdown_text()
 
 func _build_hud() -> void:
 	hud = Control.new()
@@ -420,40 +397,30 @@ func _build_hud() -> void:
 func _time(seconds: int) -> String:
 	return "%02d:%02d" % [floori(seconds / 60.0), seconds % 60]
 
-func update_round(number: int, complete: Array, holding: int, seconds: int, first_person: bool, coworker: Dictionary = {}) -> void:
-	tasks_complete = complete
-	var left := 0
-	for done in complete:
-		if not done:
-			left += 1
-	stage_label.text = "근무 %d/%d · 남은 업무 %d" % [number, session.SHIFT_ROUNDS, left]
+func update_expedition(progress: Dictionary, seconds: int, prompt: String, coworker: String, first_person: bool) -> void:
 	clock_label.text = _time(seconds)
-	objective.text = "%s  USB → 컴퓨터 옆 파란 표식\n%s  서류 → 노란 트레이" % [_mark(0), _mark(1)]
-	coworker_label.text = _coworker_text(coworker)
-	if holding >= 0:
-		current_help.text = ("USB" if holding == 0 else "서류") + " · E 놓기 / 왼쪽 클릭 던지기"
-	elif Input.mouse_mode != Input.MOUSE_MODE_CAPTURED:
+	objective.text = "선반 위 비상 정지 버튼에 도착"
+	stage_label.text = "책상 체크포인트" if progress.checkpoint else "책상 아래"
+	match progress.chase:
+		Run.Chase.WARNING:
+			stage_label.text = "큰 소리 · 청소기가 켜집니다!"
+		Run.Chase.PURSUING:
+			stage_label.text = "추격 중 · 높은 선반으로!"
+	coworker_label.text = coworker
+	coworker_label.visible = not coworker.is_empty()
+	if Input.mouse_mode != Input.MOUSE_MODE_CAPTURED and DisplayServer.get_name() != "headless":
 		current_help.text = "클릭하면 시점 조작을 다시 켭니다."
+	elif not prompt.is_empty():
+		current_help.text = prompt
+	elif not progress.checkpoint:
+		current_help.text = "상자를 밟고 올라가 서랍 손잡이에 다가가세요."
+	elif progress.chase == Run.Chase.PURSUING:
+		current_help.text = "받침대를 건너 발판을 딛고 선반으로 올라가세요."
+	elif not progress.fixed and not progress.tray:
+		current_help.text = "책상 위에서 초록 판자와 금속 받침대를 살펴보세요."
 	else:
-		current_help.text = "E 가까운 물건 잡기 · 같은 색 표식으로 운반"
+		current_help.text = "열린 길을 따라 선반으로 올라가세요."
 	feedback.text = "WASD 이동    Space 점프    V %s 전환    Esc 메뉴" % ("3인칭" if first_person else "1인칭")
-
-func _mark(index: int) -> String:
-	return "✔" if index < tasks_complete.size() and tasks_complete[index] else "□"
-
-func _coworker_text(coworker: Dictionary) -> String:
-	if coworker.is_empty():
-		return ""
-	if not bool(coworker.get("present", false)):
-		if bool(coworker.get("had", false)):
-			return "동료 나감 · 혼자 마무리합니다"
-		return "혼자 근무 중"
-	var holding := int(coworker.get("holding", -1))
-	if holding == 0:
-		return "동료 · USB 운반 중"
-	if holding == 1:
-		return "동료 · 서류 운반 중"
-	return "동료 · 이동 중"
 
 func reset_camera(at: Vector3) -> void:
 	camera_anchor = at + Vector3.UP * 0.108
