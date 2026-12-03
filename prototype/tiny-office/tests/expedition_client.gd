@@ -9,6 +9,7 @@ var sequence := 0
 var jumps := 0
 var commands: Array = []
 var axis := Vector2.ZERO
+var results: Dictionary = {}
 var snapshot: Array = []
 var snapshot_expedition := -1
 var role: String
@@ -22,6 +23,7 @@ func _test() -> void:
 	role = arguments[2]
 	game = Session.instantiate()
 	root.add_child(game)
+	game.expedition_finished.connect(_record_result)
 	# Drive the same input and interaction RPCs as PC clients, using snapshots for waypoints.
 	game.set_physics_process(false)
 	physics_frame.connect(_client_tick)
@@ -49,9 +51,9 @@ func _test() -> void:
 		return
 	if not await _quiet():
 		return
-	if not await _until(func(): return game.view.screen == "result", "quiet route result"):
+	if not await _until(func(): return results.has(1), "quiet route result"):
 		return
-	if not _has_label("비상 정지 완료") or not _has_label("탐험 시간", "붙잡힌 횟수 1"):
+	if results[1] != [1, true]:
 		_fail("Result did not report completion and one capture")
 		return
 	print("EXPEDITION_TEST quiet after capture " + role)
@@ -67,9 +69,9 @@ func _test() -> void:
 		return
 	if not await _loud():
 		return
-	if not await _until(func(): return game.view.screen == "result", "loud route result"):
+	if not await _until(func(): return results.has(2), "loud route result"):
 		return
-	if not _has_label("탐험 시간", "붙잡힌 횟수 0"):
+	if results[2] != [0, true]:
 		_fail("Clean run registered a capture")
 		return
 	print("EXPEDITION_TEST passed both routes " + role)
@@ -193,13 +195,14 @@ func _reach_button() -> bool:
 
 func _move(target: Vector3, jump := false, finish_on_shelf := false) -> bool:
 	var deadline := Time.get_ticks_msec() + 5000
+	var generation: int = game.expedition_id
 	var last := Vector3.ZERO
 	var peak := -1.0
 	var ack: Array = []
 	var stop_at := 0
 	if jump:
 		jumps += 1
-	while Time.get_ticks_msec() < deadline and game.playing:
+	while Time.get_ticks_msec() < deadline and game.playing and game.expedition_id == generation:
 		if _ready_state():
 			var body: Array = snapshot[0][game.slot]
 			last = body[0]
@@ -217,7 +220,7 @@ func _move(target: Vector3, jump := false, finish_on_shelf := false) -> bool:
 				stop_at = 0
 		await physics_frame
 	axis = Vector2.ZERO
-	if finish_on_shelf and game.view.screen == "result":
+	if finish_on_shelf and results.has(generation):
 		return true
 	_fail("Could not reach %s from %s (expedition %d, peak %.3f, input %d, jumps %d, server %s)" % [target, last, game.expedition_id, peak, sequence, jumps, str(ack)])
 	return false
@@ -231,6 +234,12 @@ func _send_input() -> void:
 
 func _interact() -> void:
 	game.interact.rpc_id(1, game.expedition_id)
+
+func _record_result(_seconds: int, retries: int) -> void:
+	# The other client can start a new expedition as soon as the result is shown.
+	# Record receipt even if the next screen arrives before a polling timer resumes.
+	var rendered := _has_label("비상 정지 완료") and _has_label("탐험 시간", "붙잡힌 횟수 %d" % retries)
+	results[game.expedition_id] = [retries, rendered]
 
 func _has_label(prefix: String, includes := "") -> bool:
 	for child in game.view.form.get_children():

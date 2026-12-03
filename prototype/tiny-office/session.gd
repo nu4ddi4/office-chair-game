@@ -12,6 +12,8 @@ const STATE_CHANNEL = 2
 const MAX_BUFFER = 48
 enum Phase { LOBBY, PLAYING, RESULT }
 
+signal expedition_finished(seconds: int, retries: int)
+
 var server_mode = false
 var office: Node3D
 var view: CanvasLayer
@@ -361,6 +363,7 @@ func show_result(id: int, seconds: int, retries: int) -> void:
 	playing = false
 	_clear_runners()
 	view.show_result(seconds, retries)
+	expedition_finished.emit(seconds, retries)
 
 @rpc("any_peer", "call_remote", "reliable")
 func interact(id: int) -> void:
