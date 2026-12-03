@@ -33,7 +33,7 @@ openssl rand -hex 18
 
 ### Debian 12 · Ubuntu 24.04 amd64
 
-`tiny-office_0.3.0_amd64.deb`와 `install-linux.sh`를 같은 폴더에 두고 실행합니다. 설치 스크립트가 APT로 필요한 패키지를 함께 설치합니다.
+`tiny-office_0.3.1_amd64.deb`와 `install-linux.sh`를 같은 폴더에 두고 실행합니다. 설치 스크립트가 APT로 필요한 패키지를 함께 설치합니다.
 
 ```sh
 sh ./install-linux.sh
@@ -43,7 +43,29 @@ sh ./install-linux.sh
 
 로컬 DEB에는 GNOME 소프트웨어에서 사용하는 한국어 이름과 요약, 아이콘과 AppStream 메타데이터가 포함됩니다. 설치 후 GNOME 소프트웨어의 **설치됨**에서 **스몰 비즈니스**의 앱 정보를 열 수 있습니다.
 
-서버와 모든 참가자는 같은 빌드를 사용합니다. 탐험 버전 0.3.0은 프로토콜 `tiny-office-5`를 사용하므로 서버와 클라이언트를 함께 업데이트합니다. 게임에서 호스트가 공유한 서버 주소, UDP 포트(기본값 `30820`)와 방 키를 입력합니다.
+탐험 버전 0.3.1은 게임 플레이 프로토콜 `tiny-office-5`를 사용합니다. 게임에서 호스트가 공유한 서버 주소, UDP 포트(기본값 `30820`)와 방 키를 입력합니다.
+
+### 서버에서 업데이트 받기
+
+0.3.1 이상 클라이언트는 방 키를 확인한 뒤 서버가 제공하는 새 버전을 안내합니다. **업데이트 받기**를 누르면 현재 운영체제의 파일을 HTTPS로 받아 파일 크기와 SHA-256을 확인합니다. **다운로드 폴더 열기**를 누른 뒤 게임을 종료하고 Windows ZIP이나 Linux DEB를 설치합니다. Linux DEB가 없는 빌드는 Linux 압축파일을 제공합니다.
+
+- 업데이트 기능이 들어가기 전의 `tiny-office-5` 빌드도 같은 방에서 플레이합니다. 해당 빌드에서 다운로드 기능을 쓰려면 0.3.1 이상을 한 번 직접 설치합니다.
+- `tiny-office-1`부터 `tiny-office-4`까지는 방 키 검사를 거쳐 버전 불일치 안내를 받고, 게임에 참가하려면 새 클라이언트를 설치합니다.
+- 이후 업데이트 기능이 있는 클라이언트는 게임 프로토콜이 바뀌어도 업데이트 정보를 받을 수 있습니다. 같은 게임 프로토콜이면 다운로드를 건너뛰고 참가할 수 있습니다.
+
+#### 서버에서 설치 파일 배포하기
+
+1. `build.py --deb`로 서버와 클라이언트를 함께 빌드합니다. `dist/client-updates.json`은 해당 빌드의 대상별 파일명, 크기, SHA-256을 담습니다.
+2. HTTPS 웹 서버의 버전별 폴더에 `TinyOffice-Windows.zip`과 Linux용 패키지를 올립니다. DEB를 만들었다면 `tiny-office_0.3.1_amd64.deb`, 압축본만 만들었다면 `TinyOffice-Linux.tar.gz`를 올립니다. 버전 경로의 파일은 같은 이름으로 덮어쓰지 않습니다.
+3. 같은 빌드의 `client-updates.json`을 전용 서버가 읽을 수 있는 곳으로 복사하고 `server.cfg`에 아래 항목을 추가합니다.
+
+```ini
+[updates]
+base_url="https://updates.example.com/small-business/0.3.1"
+manifest="/opt/tiny-office/client-updates.json"
+```
+
+HTTPS 주소는 파일을 직접 내려주는 주소를 사용합니다. 업데이트 파일 공개 폴더에는 방 키가 담긴 `server.cfg`를 넣지 않습니다. 두 설정을 비우면 업데이트 안내 없이 게임 접속만 제공합니다. 게임 접속은 UDP 30820, 파일 전송은 운영자의 HTTPS 사이트를 사용합니다.
 
 ### 접속 정보 다시 입력하지 않기
 
@@ -83,6 +105,7 @@ python3 prototype/tiny-office/tests/test_gameplay.py --godot /path/to/godot
 python3 prototype/tiny-office/tests/test_gameplay_ux.py --godot /path/to/godot
 python3 prototype/tiny-office/tests/test_connect_history.py --godot /path/to/godot
 python3 prototype/tiny-office/tests/test_expedition.py --godot /path/to/godot
+python3 prototype/tiny-office/tests/test_updates.py --godot /path/to/godot
 python3 prototype/tiny-office/tests/test_packaging.py
 ```
 

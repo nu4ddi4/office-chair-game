@@ -4,6 +4,7 @@ Runs without Godot and without dpkg, so it can verify the packaging strings on a
 """
 
 import hashlib
+import json
 import importlib.util
 from pathlib import Path
 import sys
@@ -124,6 +125,30 @@ def test_dist(build, work):
           "the checksum list holds exactly this build's artifacts")
 
 
+def test_update_manifest(build, work):
+    work.mkdir()
+    version = build.project_version()
+    client_files = [
+        work / "TinyOffice-Windows.zip",
+        work / "TinyOffice-Linux.tar.gz",
+        work / f"tiny-office_{version}_amd64.deb",
+    ]
+    for path in client_files:
+        path.write_bytes(path.name.encode("utf-8"))
+    manifest = build.update_manifest(client_files, work)
+    info = json.loads(manifest.read_text(encoding="utf-8"))
+    check(info["version"] == version, "update manifest uses the client version")
+    for key, path in (("windows", client_files[0]), ("linux", client_files[2])):
+        check(info["assets"][key] == {
+            "file": path.name, "sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
+            "size": path.stat().st_size,
+        }, f"update manifest points to the correct {key} package")
+    manifest = build.update_manifest([client_files[1]], work)
+    check(json.loads(manifest.read_text())["assets"]["linux"]["file"] == client_files[1].name,
+          "update manifest falls back to the Linux archive")
+    check(build.update_manifest([], work) is None, "server-only builds have no client update manifest")
+
+
 def main():
     build = load_build()
     with tempfile.TemporaryDirectory(prefix="packaging-test-") as temp:
@@ -131,6 +156,7 @@ def main():
         test_notices(build, root)
         test_control(build)
         test_dist(build, root / "dist-work")
+        test_update_manifest(build, root / "manifest-work")
     if failures:
         print(f"PACKAGING_TEST failed {len(failures)} check(s)")
         return 1

@@ -19,13 +19,14 @@
 
 ## 검증
 
-Godot 4.7.2 stable 바이너리를 `--godot`으로 넘겨 아래를 모두 돌립니다. 네 스위트 모두 헤드리스이며 네트워크는 루프백만 씁니다.
+Godot 4.7.2 stable 바이너리를 `--godot`으로 넘겨 아래를 모두 돌립니다. Godot 스위트는 헤드리스이며 네트워크는 루프백만 씁니다.
 
 ```sh
 python3 prototype/tiny-office/tests/test_gameplay.py --godot /path/to/godot
 python3 prototype/tiny-office/tests/test_gameplay_ux.py --godot /path/to/godot
 python3 prototype/tiny-office/tests/test_connect_history.py --godot /path/to/godot
 python3 prototype/tiny-office/tests/test_expedition.py --godot /path/to/godot
+python3 prototype/tiny-office/tests/test_updates.py --godot /path/to/godot
 python3 prototype/tiny-office/tests/test_packaging.py
 ```
 

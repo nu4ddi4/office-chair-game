@@ -293,6 +293,27 @@ func show_wait(message: String) -> void:
 	_label(form, message, 16, MUTED).autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_button(form, "연결 취소", session.leave_room)
 
+func show_update(version: String, filename: String, required: bool, downloading: bool, directory: String, message := "") -> void:
+	screen = "update"
+	_clear_form()
+	hud.hide()
+	_label(form, "업데이트 %s" % version, 33)
+	_label(form, filename, 16, MUTED)
+	if not message.is_empty():
+		_label(form, message, 16, MUTED).autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	if downloading:
+		_label(form, "서버에서 다운로드 중입니다.", 16, MUTED)
+	elif directory.is_empty():
+		var detail := "이 방에 참가하려면 업데이트가 필요합니다." if required else "이 방에서 새 버전을 받을 수 있습니다."
+		_label(form, detail, 16, MUTED)
+		_button(form, "업데이트 받기", session.download_update)
+	else:
+		_label(form, "검증한 설치 파일을 저장했습니다.", 16, MUTED)
+		_button(form, "다운로드 폴더 열기", func(): OS.shell_open(ProjectSettings.globalize_path(directory)))
+	if not required and not downloading:
+		_button(form, "현재 버전으로 참가", session.skip_update)
+	_button(form, "돌아가기", session.dismiss_update)
+
 func show_lobby(participants: int) -> void:
 	screen = "lobby"
 	_clear_form()

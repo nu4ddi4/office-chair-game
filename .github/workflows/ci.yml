@@ -32,6 +32,7 @@ jobs:
           python3 prototype/tiny-office/tests/test_gameplay_ux.py --godot godot
           python3 prototype/tiny-office/tests/test_connect_history.py --godot godot
           python3 prototype/tiny-office/tests/test_expedition.py --godot godot
+          python3 prototype/tiny-office/tests/test_updates.py --godot godot
           python3 prototype/tiny-office/tests/test_packaging.py
       - name: Build and verify checksums
         run: |

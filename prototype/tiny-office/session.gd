@@ -6,6 +6,10 @@ const Run = preload("res://run.gd")
 const View = preload("res://view.gd")
 const ConnectHistory = preload("res://connect_history.gd")
 const PROTOCOL = "tiny-office-5"
+const Updates = preload("res://updates.gd")
+const LEGACY_PROTOCOLS := ["tiny-office-4", "tiny-office-3", "tiny-office-2", "tiny-office-1"]
+const CLIENT_AUTH := "tiny-office-update-client-1"
+const SERVER_AUTH := "tiny-office-update-server-1"
 const DEFAULT_PORT = 30820
 const INPUT_CHANNEL = 1
 const STATE_CHANNEL = 2
@@ -26,6 +30,14 @@ var phase := Phase.LOBBY
 var elapsed := 0.0
 var room_key = ""
 var auth_nonces: Dictionary = {}
+var update_base := ""
+var update_assets: Dictionary = {}
+var update_offer: Dictionary = {}
+var update_required := false
+var skip_update_once := false
+var auth_binding := PackedByteArray()
+var update_request: HTTPRequest
+var partial_path := ""
 var crypto = Crypto.new()
 var longest_step_usec = 0
 var slot = -1
@@ -104,6 +116,13 @@ func _open_server() -> void:
 	if not valid_key(room_key) or port < 1 or port > 65535:
 		_boot_error("Set a room key of 16–64 ASCII letters, digits, hyphens or underscores and a valid UDP port.")
 		return
+	update_base = str(config.get_value("updates", "base_url", "")).rstrip("/")
+	var manifest := str(config.get_value("updates", "manifest", ""))
+	if not update_base.is_empty() or not manifest.is_empty():
+		update_assets = Updates.read_manifest(manifest, _build_version())
+		if not Updates.valid_base_url(update_base) or update_assets.is_empty():
+			_boot_error("Set updates.base_url to a versioned HTTPS directory and updates.manifest to the matching client-updates.json.")
+			return
 	multiplayer.auth_callback = _authorize_client
 	multiplayer.auth_timeout = 5.0
 	multiplayer.server_relay = false
@@ -128,11 +147,14 @@ func valid_key(value: String) -> bool:
 			return false
 	return true
 
-func connect_room(address: String, port: int, key: String) -> void:
+func connect_room(address: String, port: int, key: String, skip_offer := false) -> void:
 	if address.is_empty() or port < 1 or port > 65535 or not valid_key(key):
 		view.show_connect("서버 주소·포트와 16~64자 방 키를 확인해 주세요.")
 		return
 	_close_connection()
+	update_offer.clear()
+	update_required = false
+	skip_update_once = skip_offer
 	room_key = key
 	multiplayer.auth_callback = _authorize_server
 	multiplayer.auth_timeout = 5.0
@@ -148,24 +170,64 @@ func connect_room(address: String, port: int, key: String) -> void:
 func _authorize_client(id: int, data: PackedByteArray) -> void:
 	var nonce: PackedByteArray = auth_nonces.get(id, PackedByteArray())
 	auth_nonces.erase(id)
-	if nonce.is_empty() or data.size() != 32 or not crypto.constant_time_compare(_room_proof(nonce), data):
+	if nonce.is_empty():
 		multiplayer.disconnect_peer(id)
 		return
-	multiplayer.send_auth(id, PROTOCOL.to_ascii_buffer())
-	multiplayer.complete_auth(id)
+	if data.size() == 32:
+		for protocol in [PROTOCOL] + LEGACY_PROTOCOLS:
+			if crypto.constant_time_compare(_room_proof(nonce, protocol), data):
+				# The old clients display their existing mismatch message on another protocol.
+				multiplayer.send_auth(id, PROTOCOL.to_ascii_buffer())
+				if protocol == PROTOCOL:
+					multiplayer.complete_auth(id)
+				return
+		multiplayer.disconnect_peer(id)
+		return
+	var request := Updates.unpack(crypto, room_key, CLIENT_AUTH, nonce, data, 4)
+	if request.is_empty() or not request[0] is String or not request[1] is String or not request[2] is String:
+		multiplayer.disconnect_peer(id)
+		return
+	var version := _build_version()
+	var asset: Dictionary = {}
+	if Updates.newer(version, request[1]) and update_assets.has(request[2]) and (request[0] != PROTOCOL or request[3] != true):
+		asset = update_assets[request[2]].duplicate()
+		asset["base_url"] = update_base
+	multiplayer.send_auth(id, Updates.pack(crypto, room_key, SERVER_AUTH, nonce + data, [PROTOCOL, version, asset]))
+	if request[0] == PROTOCOL and asset.is_empty():
+		multiplayer.complete_auth(id)
 
 func _authorize_server(id: int, data: PackedByteArray) -> void:
 	if id != 1:
 		return
-	if data.size() == 32:
-		multiplayer.send_auth(id, _room_proof(data))
-	elif data == PROTOCOL.to_ascii_buffer():
+	if data.size() == 32 and auth_binding.is_empty():
+		if data.slice(0, Updates.CHALLENGE_PREFIX.length()) != Updates.CHALLENGE_PREFIX.to_ascii_buffer():
+			multiplayer.send_auth(id, _room_proof(data, PROTOCOL))
+			return
+		var request := Updates.pack(crypto, room_key, CLIENT_AUTH, data, [PROTOCOL, _build_version(), Updates.platform(), skip_update_once])
+		auth_binding = data + request
+		multiplayer.send_auth(id, request)
+		return
+	if auth_binding.is_empty() and data == PROTOCOL.to_ascii_buffer():
 		multiplayer.complete_auth(id)
-	else:
-		_connection_lost.call_deferred("서버와 게임 빌드가 다릅니다.")
+		return
+	var response := Updates.unpack(crypto, room_key, SERVER_AUTH, auth_binding, data, 3)
+	if not auth_binding.is_empty() and not response.is_empty() and response[0] is String and response[1] is String and response[2] is Dictionary:
+		var asset: Dictionary = response[2]
+		if Updates.newer(response[1], _build_version()) and Updates.valid_asset(asset, Updates.platform(), response[1]) and Updates.valid_base_url(str(asset.get("base_url", ""))):
+			update_required = response[0] != PROTOCOL
+			_show_update.call_deferred(response[1], asset)
+			return
+		if asset.is_empty() and response[0] == PROTOCOL:
+			auth_binding.clear()
+			multiplayer.complete_auth(id)
+			return
+	_connection_lost.call_deferred("서버와 게임 빌드가 다르거나 업데이트 응답이 올바르지 않습니다.")
 
-func _room_proof(nonce: PackedByteArray) -> PackedByteArray:
-	return crypto.hmac_digest(HashingContext.HASH_SHA256, room_key.to_ascii_buffer(), PROTOCOL.to_ascii_buffer() + nonce)
+func _build_version() -> String:
+	return str(ProjectSettings.get_setting("application/config/version"))
+
+func _room_proof(nonce: PackedByteArray, protocol: String) -> PackedByteArray:
+	return crypto.hmac_digest(HashingContext.HASH_SHA256, room_key.to_ascii_buffer(), protocol.to_ascii_buffer() + nonce)
 
 func _enter_tree() -> void:
 	multiplayer.peer_authenticating.connect(_authenticating)
@@ -173,14 +235,19 @@ func _enter_tree() -> void:
 
 func _authenticating(id: int) -> void:
 	if server_mode:
-		var nonce = crypto.generate_random_bytes(32)
+		var prefix := Updates.CHALLENGE_PREFIX.to_ascii_buffer()
+		var nonce := prefix + crypto.generate_random_bytes(32 - prefix.size())
 		auth_nonces[id] = nonce
 		multiplayer.send_auth(id, nonce)
 
 func _auth_failed(id: int) -> void:
 	auth_nonces.erase(id)
 	if not server_mode:
-		_connection_lost.call_deferred("접속을 승인받지 못했습니다. 방 키와 게임 빌드를 확인해 주세요.")
+		_client_auth_failed.call_deferred()
+
+func _client_auth_failed() -> void:
+	if view.screen == "wait":
+		_connection_lost("접속을 승인받지 못했습니다. 방 키와 게임 빌드를 확인해 주세요.")
 
 func _peer_joined(id: int) -> void:
 	if not server_mode:
@@ -254,6 +321,7 @@ func _remember_connection() -> void:
 	pending_connect.clear()
 
 func _close_connection() -> void:
+	auth_binding.clear()
 	var connection = multiplayer.multiplayer_peer
 	if connection != null:
 		connection.close()
@@ -267,6 +335,85 @@ func _connection_lost(message: String) -> void:
 	pending_connect.clear()
 	_clear_runners()
 	view.show_connect(message)
+
+func _show_update(version: String, asset: Dictionary) -> void:
+	var reconnect := pending_connect.duplicate()
+	_close_connection()
+	pending_connect.clear()
+	room_key = ""
+	update_offer = {"version": version, "asset": asset}
+	view.show_update(version, asset.file, update_required, false, "")
+	# A same-protocol client can join with its installed build when it chooses to skip.
+	if not update_required:
+		pending_connect = reconnect
+
+func skip_update() -> void:
+	if pending_connect.is_empty() or update_required:
+		return
+	var room := pending_connect.duplicate()
+	connect_room(room.address, room.port, room.key, true)
+
+func download_update() -> void:
+	if update_offer.is_empty() or update_request != null:
+		return
+	var asset: Dictionary = update_offer.asset
+	var directory: String = "user://updates/" + update_offer.version
+	if DirAccess.make_dir_recursive_absolute(directory) != OK:
+		_update_download_failed("다운로드 폴더를 만들 수 없습니다.")
+		return
+	var destination: String = directory.path_join(asset.file)
+	if _valid_download(destination, asset):
+		view.show_update(update_offer.version, asset.file, update_required, false, directory)
+		return
+	partial_path = destination + "." + crypto.generate_random_bytes(8).hex_encode() + ".part"
+	update_request = HTTPRequest.new()
+	add_child(update_request)
+	update_request.timeout = 120.0
+	update_request.max_redirects = 0
+	update_request.body_size_limit = int(asset.size)
+	update_request.download_file = partial_path
+	update_request.request_completed.connect(_download_finished.bind(destination, directory), CONNECT_ONE_SHOT)
+	view.show_update(update_offer.version, asset.file, update_required, true, "")
+	if update_request.request(asset.base_url.path_join(asset.file)) != OK:
+		_update_download_failed("업데이트 서버에 연결할 수 없습니다.")
+
+func _valid_download(path: String, asset: Dictionary) -> bool:
+	var file := FileAccess.open(path, FileAccess.READ)
+	return file != null and file.get_length() == int(asset.size) and FileAccess.get_sha256(path) == asset.sha256
+
+func _download_finished(result: int, status: int, _headers: PackedStringArray, _body: PackedByteArray, destination: String, directory: String) -> void:
+	var asset: Dictionary = update_offer.asset
+	if result != HTTPRequest.RESULT_SUCCESS or status != 200 or not _valid_download(partial_path, asset):
+		_update_download_failed("다운로드에 실패했거나 파일 검증을 통과하지 못했습니다.")
+		return
+	if DirAccess.rename_absolute(partial_path, destination) != OK:
+		_update_download_failed("검증한 파일을 저장할 수 없습니다.")
+		return
+	_clear_download()
+	view.show_update(update_offer.version, asset.file, update_required, false, directory)
+
+func _update_download_failed(message: String) -> void:
+	_clear_download()
+	view.show_update(update_offer.version, update_offer.asset.file, update_required, false, "", message)
+
+func _clear_download() -> void:
+	if update_request != null:
+		update_request.cancel_request()
+		update_request.queue_free()
+		update_request = null
+	if not partial_path.is_empty():
+		if FileAccess.file_exists(partial_path):
+			DirAccess.remove_absolute(partial_path)
+		partial_path = ""
+
+func dismiss_update() -> void:
+	_clear_download()
+	update_offer.clear()
+	pending_connect.clear()
+	view.show_connect("")
+
+func _exit_tree() -> void:
+	_clear_download()
 
 @rpc("any_peer", "call_remote", "reliable")
 func request_expedition(generation: int) -> void:
