@@ -4,7 +4,7 @@ extends RefCounted
 ##
 ## Connections confirmed by a server are kept newest first in a ConfigFile
 ## under user://client.cfg so the next launch starts with the last room filled
-## in. Only the address, the UDP port and the shared room key are stored.
+## in. Only the address, port and shared room key are stored.
 
 const DEFAULT_PATH = "user://client.cfg"
 const MAX_ENTRIES = 3
@@ -104,6 +104,9 @@ static func parse(text: String) -> Dictionary:
 		if pair.size() == 2:
 			_assign(result, pair[0].to_lower(), pair[1])
 			continue
+		if is_websocket(token):
+			_assign(result, "address", token)
+			continue
 		if token.begins_with("["):
 			var close := token.find("]")
 			if close > 0:
@@ -131,7 +134,11 @@ static func parse(text: String) -> Dictionary:
 	return result
 
 static func is_complete(parsed: Dictionary) -> bool:
-	return parsed.has("address") and parsed.has("port") and parsed.has("key")
+	return parsed.has("address") and parsed.has("key") and (is_websocket(parsed.address) or parsed.has("port"))
+
+static func is_websocket(address: String) -> bool:
+	var valid_scheme := address.begins_with("wss://") or address.begins_with("ws://127.0.0.1:") or address.begins_with("ws://[::1]:")
+	return valid_scheme and not address.contains("@") and not address.contains("?") and not address.contains("#")
 
 ## A 16–64 character room key: letters, digits, hyphens and underscores only.
 static func looks_like_key(token: String) -> bool:

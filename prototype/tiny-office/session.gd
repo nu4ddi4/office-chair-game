@@ -111,6 +111,7 @@ func _open_server() -> void:
 		_boot_error("Cannot read " + path + ". Copy server.example.cfg and set a room key.")
 		return
 	room_key = str(config.get_value("server", "room_key", ""))
+	var transport := str(config.get_value("server", "transport", "enet"))
 	var port = int(config.get_value("server", "port", DEFAULT_PORT))
 	var bind_address = str(config.get_value("server", "bind_address", "*"))
 	if not valid_key(room_key) or port < 1 or port > 65535:
@@ -126,14 +127,32 @@ func _open_server() -> void:
 	multiplayer.auth_callback = _authorize_client
 	multiplayer.auth_timeout = 5.0
 	multiplayer.server_relay = false
-	var endpoint = ENetMultiplayerPeer.new()
-	endpoint.set_bind_ip(bind_address)
-	var err = endpoint.create_server(port, 2, 3)
+	var endpoint: MultiplayerPeer
+	var err: Error
+	var port_name := "udp"
+	match transport:
+		"enet":
+			var enet := ENetMultiplayerPeer.new()
+			enet.set_bind_ip(bind_address)
+			err = enet.create_server(port, 2, 3)
+			endpoint = enet
+		"websocket":
+			if bind_address != "127.0.0.1" and bind_address != "::1":
+				_boot_error("Bind the WebSocket origin to loopback and use a TLS reverse proxy.")
+				return
+			var websocket := WebSocketMultiplayerPeer.new()
+			websocket.max_queued_packets = 128
+			err = websocket.create_server(port, bind_address)
+			endpoint = websocket
+			port_name = "tcp"
+		_:
+			_boot_error("Unknown server transport.")
+			return
 	if err != OK:
-		_boot_error("Could not open UDP port %d: %s" % [port, error_string(err)])
+		_boot_error("Could not open %s port %d: %s" % [port_name, port, error_string(err)])
 		return
 	multiplayer.multiplayer_peer = endpoint
-	print("TINY_OFFICE_READY protocol=%s bind=%s udp=%d player_limit=2 physics_hz=%d" % [PROTOCOL, bind_address, port, Engine.physics_ticks_per_second])
+	print("TINY_OFFICE_READY protocol=%s bind=%s %s=%d player_limit=2 physics_hz=%d" % [PROTOCOL, bind_address, port_name, port, Engine.physics_ticks_per_second])
 
 func _boot_error(message: String) -> void:
 	printerr("TINY_OFFICE_SERVER: " + message)
@@ -148,8 +167,12 @@ func valid_key(value: String) -> bool:
 	return true
 
 func connect_room(address: String, port: int, key: String, skip_offer := false) -> void:
-	if address.is_empty() or port < 1 or port > 65535 or not valid_key(key):
-		view.show_connect("서버 주소·포트와 16~64자 방 키를 확인해 주세요.")
+	var websocket := ConnectHistory.is_websocket(address)
+	if address.is_empty() or (not websocket and (port < 1 or port > 65535)) or not valid_key(key):
+		view.show_connect("서버 주소와 16~64자 방 키를 확인해 주세요.")
+		return
+	if address.contains("://") and not websocket:
+		view.show_connect("웹 연결에는 wss:// 주소를 사용해 주세요.")
 		return
 	_close_connection()
 	update_offer.clear()
@@ -158,8 +181,18 @@ func connect_room(address: String, port: int, key: String, skip_offer := false) 
 	room_key = key
 	multiplayer.auth_callback = _authorize_server
 	multiplayer.auth_timeout = 5.0
-	var endpoint = ENetMultiplayerPeer.new()
-	var err = endpoint.create_client(address, port, 3)
+	var endpoint: MultiplayerPeer
+	var err: Error
+	if websocket:
+		var ws := WebSocketMultiplayerPeer.new()
+		ws.max_queued_packets = 128
+		err = ws.create_client(address)
+		endpoint = ws
+		port = 443
+	else:
+		var enet := ENetMultiplayerPeer.new()
+		err = enet.create_client(address, port, 3)
+		endpoint = enet
 	if err != OK:
 		view.show_connect("연결을 시작할 수 없습니다. " + error_string(err))
 		return
@@ -234,7 +267,13 @@ func _enter_tree() -> void:
 	multiplayer.peer_authentication_failed.connect(_auth_failed)
 
 func _authenticating(id: int) -> void:
+	var websocket := multiplayer.multiplayer_peer as WebSocketMultiplayerPeer
+	if websocket != null:
+		websocket.get_peer(id).heartbeat_interval = 20
 	if server_mode:
+		if peer_ids.size() >= 2 or auth_nonces.size() >= 8:
+			multiplayer.disconnect_peer.call_deferred(id)
+			return
 		var prefix := Updates.CHALLENGE_PREFIX.to_ascii_buffer()
 		var nonce := prefix + crypto.generate_random_bytes(32 - prefix.size())
 		auth_nonces[id] = nonce
@@ -251,6 +290,9 @@ func _client_auth_failed() -> void:
 
 func _peer_joined(id: int) -> void:
 	if not server_mode:
+		return
+	if peer_ids.size() >= 2:
+		multiplayer.disconnect_peer.call_deferred(id)
 		return
 	peer_ids.append(id)
 	print("TINY_OFFICE_JOIN players=%d" % peer_ids.size())

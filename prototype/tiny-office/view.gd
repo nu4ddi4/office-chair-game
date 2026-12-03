@@ -151,7 +151,7 @@ func show_connect(message: String) -> void:
 	hud.hide()
 	key_visible = false
 	_label(form, "SMALL BUSINESS", 39)
-	_label(form, "작은 직원들의 세 판짜리 근무조입니다.", 17, MUTED)
+	_label(form, "책상에서 선반까지 함께 탐험하세요.", 17, MUTED)
 	var recent_box = VBoxContainer.new()
 	recent_box.name = "RecentBox"
 	recent_box.add_theme_constant_override("separation", 4)
@@ -164,6 +164,8 @@ func show_connect(message: String) -> void:
 	var port_input = _field(row, "UDP 포트", port, 5)
 	port_input.name = "PortField"
 	port_input.custom_minimum_size.x = 88
+	var update_port = func(): port_input.get_parent().visible = not ConnectHistory.is_websocket(host_input.text.strip_edges())
+	host_input.text_changed.connect(func(_value): update_port.call())
 	var key_stack = VBoxContainer.new()
 	form.add_child(key_stack)
 	var key_caption = HBoxContainer.new()
@@ -182,7 +184,7 @@ func show_connect(message: String) -> void:
 	key_input.text = room
 	# A whole connection line is pasted here, so this field holds more than a 64-character key:
 	# "tiny-office.example.com:30820 " plus a 36-character key is already 66 characters.
-	key_input.max_length = 128
+	key_input.max_length = 384
 	key_input.secret = true
 	key_input.custom_minimum_size.y = 38
 	key_stack.add_child(key_input)
@@ -208,6 +210,7 @@ func show_connect(message: String) -> void:
 	paste.name = "PasteButton"
 	paste.custom_minimum_size.x = 132
 	_render_recent(recent_box, host_input, port_input, key_input)
+	update_port.call()
 	key_input.text_submitted.connect(func(_value): join.call())
 	host_input.grab_focus()
 
@@ -219,10 +222,10 @@ func show_connect(message: String) -> void:
 func _connection_values(host_text: String, port_text: String, key_text: String) -> Dictionary:
 	var pasted := ConnectHistory.parse(key_text)
 	if ConnectHistory.is_complete(pasted):
-		return {"address": str(pasted["address"]), "port": str(int(pasted["port"])), "key": str(pasted["key"])}
+		return {"address": str(pasted["address"]), "port": str(int(pasted.get("port", 443))), "key": str(pasted["key"])}
 	var combined := ConnectHistory.parse("%s %s %s" % [host_text, port_text, key_text])
 	if ConnectHistory.is_complete(combined):
-		return {"address": str(combined["address"]), "port": str(int(combined["port"])), "key": str(combined["key"])}
+		return {"address": str(combined["address"]), "port": str(int(combined.get("port", 443))), "key": str(combined["key"])}
 	return {"address": host_text.strip_edges(), "port": port_text.strip_edges(), "key": key_text}
 
 ## Fills the connect fields from one pasted line such as "1.2.3.4:30820 room key".
@@ -233,6 +236,7 @@ func _use_pasted(text: String, host_input: LineEdit, port_input: LineEdit, key_i
 		return false
 	if parsed.has("address"):
 		host_input.text = str(parsed["address"])
+		host_input.text_changed.emit(host_input.text)
 	if parsed.has("port"):
 		port_input.text = str(int(parsed["port"]))
 	if parsed.has("key"):
@@ -274,6 +278,8 @@ func _render_recent(box: VBoxContainer, host_input: LineEdit, port_input: LineEd
 		index += 1
 
 func _recent_text(entry: Dictionary) -> String:
+	if ConnectHistory.is_websocket(str(entry["address"])):
+		return str(entry["address"])
 	return "%s:%d · 방 키 %d자" % [entry["address"], int(entry["port"]), str(entry["key"]).length()]
 
 func _use_entry(entry: Dictionary, host_input: LineEdit, port_input: LineEdit, key_input: LineEdit) -> void:
@@ -281,6 +287,7 @@ func _use_entry(entry: Dictionary, host_input: LineEdit, port_input: LineEdit, k
 	port = str(int(entry["port"]))
 	room = str(entry["key"])
 	host_input.text = address
+	host_input.text_changed.emit(host_input.text)
 	port_input.text = port
 	key_input.text = room
 	paste_hint.text = "최근 접속 정보로 채웠습니다."

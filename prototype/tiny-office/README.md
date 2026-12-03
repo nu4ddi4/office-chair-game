@@ -33,7 +33,7 @@ openssl rand -hex 18
 
 ### Debian 12 · Ubuntu 24.04 amd64
 
-`tiny-office_0.3.1_amd64.deb`와 `install-linux.sh`를 같은 폴더에 두고 실행합니다. 설치 스크립트가 APT로 필요한 패키지를 함께 설치합니다.
+`tiny-office_0.3.2_amd64.deb`와 `install-linux.sh`를 같은 폴더에 두고 실행합니다. 설치 스크립트가 APT로 필요한 패키지를 함께 설치합니다.
 
 ```sh
 sh ./install-linux.sh
@@ -43,7 +43,20 @@ sh ./install-linux.sh
 
 로컬 DEB에는 GNOME 소프트웨어에서 사용하는 한국어 이름과 요약, 아이콘과 AppStream 메타데이터가 포함됩니다. 설치 후 GNOME 소프트웨어의 **설치됨**에서 **스몰 비즈니스**의 앱 정보를 열 수 있습니다.
 
-탐험 버전 0.3.1은 게임 플레이 프로토콜 `tiny-office-5`를 사용합니다. 게임에서 호스트가 공유한 서버 주소, UDP 포트(기본값 `30820`)와 방 키를 입력합니다.
+탐험 버전 0.3.2는 게임 플레이 프로토콜 `tiny-office-5`를 사용합니다. 게임에서 호스트가 공유한 서버 주소, UDP 포트(기본값 `30820`)와 방 키를 입력합니다.
+
+### Cloudflare Tunnel을 통한 게임 접속
+
+서버 주소에 `wss://tinyoffice.feentn.com/play`를 넣고 방 키로 입장합니다. WebSocket은 0.3.2 이상 클라이언트에서 지원합니다.
+
+전용 서버 설정에서 `transport="websocket"`, `bind_address="127.0.0.1"`, `port=30821`을 지정합니다. Cloudflare Tunnel에서 같은 호스트의 두 공개 경로를 각각 로컬 서비스에 연결합니다.
+
+| 경로 | 로컬 서비스 |
+|---|---|
+| `^/play$` | `http://127.0.0.1:30821` |
+| `^/updates/` | `http://127.0.0.1:30822` |
+
+두 번째 서비스는 공개 배포 파일만 둔 디렉터리에서 HTTP로 파일을 제공합니다. 그 디렉터리의 `updates/0.3.2/`에 패키지를 두고 `[updates]`의 `base_url`을 `https://tinyoffice.feentn.com/updates/0.3.2`로 설정합니다. 서버 설정과 업데이트 목록은 공개 디렉터리 밖에 둡니다. Tunnel을 사용할 때는 공유기의 기존 UDP 포트포워딩을 제거합니다.
 
 ### 서버에서 업데이트 받기
 
@@ -56,7 +69,7 @@ sh ./install-linux.sh
 #### 서버에서 설치 파일 배포하기
 
 1. `build.py --deb`로 서버와 클라이언트를 함께 빌드합니다. `dist/client-updates.json`은 해당 빌드의 대상별 파일명, 크기, SHA-256을 담습니다.
-2. HTTPS 웹 서버의 버전별 폴더에 `TinyOffice-Windows.zip`과 Linux용 패키지를 올립니다. DEB를 만들었다면 `tiny-office_0.3.1_amd64.deb`, 압축본만 만들었다면 `TinyOffice-Linux.tar.gz`를 올립니다. 버전 경로의 파일은 같은 이름으로 덮어쓰지 않습니다.
+2. HTTPS 웹 서버의 버전별 폴더에 `TinyOffice-Windows.zip`과 Linux용 패키지를 올립니다. DEB를 만들었다면 `tiny-office_0.3.2_amd64.deb`, 압축본만 만들었다면 `TinyOffice-Linux.tar.gz`를 올립니다. 버전 경로의 파일은 같은 이름으로 덮어쓰지 않습니다.
 3. 같은 빌드의 `client-updates.json`을 전용 서버가 읽을 수 있는 곳으로 복사하고 `server.cfg`에 아래 항목을 추가합니다.
 
 ```ini
@@ -109,4 +122,4 @@ python3 prototype/tiny-office/tests/test_updates.py --godot /path/to/godot
 python3 prototype/tiny-office/tests/test_packaging.py
 ```
 
-실제 루프백 ENet 서버와 헤드리스 클라이언트로 1인·2인이 양쪽 경로를 완주할 수 있는지 확인합니다. 중간 합류, 2인 완료 조건, 판자 역할 교대, 집게를 든 동료가 나갔을 때의 복구, 금속판 진입 시 추격 경고, 피격 후 체크포인트 복귀, 재도전 준비와 결과 화면 이탈을 함께 확인합니다. 나머지 검사는 퍼즐 판정, 점프, 좌석, HUD와 소리, 접속 기록 및 패키징을 검증합니다.
+실제 루프백 ENet·WebSocket 서버와 헤드리스 클라이언트로 1인·2인이 양쪽 경로를 완주할 수 있는지 확인합니다. 중간 합류, 2인 완료 조건, 판자 역할 교대, 집게를 든 동료가 나갔을 때의 복구, 금속판 진입 시 추격 경고, 피격 후 체크포인트 복귀, 재도전 준비와 결과 화면 이탈을 함께 확인합니다. 나머지 검사는 퍼즐 판정, 점프, 좌석, HUD와 소리, 접속 기록 및 패키징을 검증합니다.

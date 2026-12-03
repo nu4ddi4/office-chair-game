@@ -1,4 +1,4 @@
-"""Exercise the both puzzle routes with real local ENet connections and synthetic controls."""
+"""Exercise both puzzle routes with real local ENet and WebSocket connections and synthetic controls."""
 
 import argparse
 from contextlib import ExitStack
@@ -54,14 +54,17 @@ def saved_connection(root, name, port, key):
         raise RuntimeError(f"{name} saved unexpected connection settings:\n{text}")
 
 
-def scenario(godot, root, role):
-    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
+def scenario(godot, root, role, transport):
+    websocket = transport == "websocket"
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM if websocket else socket.SOCK_DGRAM) as probe:
         probe.bind(("127.0.0.1", 0))
         port = probe.getsockname()[1]
+    address = f"ws://127.0.0.1:{port}/play" if websocket else "127.0.0.1"
+    saved_port = 443 if websocket else port
     key = secrets.token_hex(18)
     config = root / "server.cfg"
     config.touch(mode=0o600)
-    config.write_text(f'[server]\nbind_address="127.0.0.1"\nport={port}\nroom_key="{key}"\n')
+    config.write_text(f'[server]\ntransport="{transport}"\nbind_address="127.0.0.1"\nport={port}\nroom_key="{key}"\n')
     base = [godot, "--headless", "--path", str(PROJECT), "--max-fps", "60"]
     client = base + ["--script", "res://tests/expedition_client.gd", "--", str(port), key]
     with ExitStack() as stack:
@@ -70,16 +73,16 @@ def scenario(godot, root, role):
         partner_log = root / "partner.log"
         server = launch(stack, base + ["--", "--server", "--config", str(config)], server_log)
         wait_for(server, server_log, "TINY_OFFICE_READY")
-        primary = launch(stack, client + [role], primary_log)
+        primary = launch(stack, client + [role, address], primary_log)
         if role == "primary":
             wait_for(primary, primary_log, "EXPEDITION_TEST checkpoint")
-            partner = launch(stack, client + ["partner"], partner_log)
+            partner = launch(stack, client + ["partner", address], partner_log)
             if partner.wait(timeout=100) != 0:
                 raise RuntimeError("Partner failed")
-            saved_connection(root, "partner", port, key)
+            saved_connection(root, "partner", saved_port, key)
         if primary.wait(timeout=100) != 0:
             raise RuntimeError("Primary client failed")
-        saved_connection(root, "primary", port, key)
+        saved_connection(root, "primary", saved_port, key)
         logs = [path.read_text() for path in root.glob("*.log")]
         if any("ERROR:" in log for log in logs):
             raise RuntimeError("Godot reported an error")
@@ -90,11 +93,11 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--godot", default="godot")
     args = parser.parse_args()
-    for role in ("solo", "primary"):
+    for role, transport in (("solo", "enet"), ("primary", "enet"), ("primary", "websocket")):
         with tempfile.TemporaryDirectory(prefix="small-business-expedition-") as temp:
             root = Path(temp)
             try:
-                scenario(args.godot, root, role)
+                scenario(args.godot, root, role, transport)
             except BaseException:
                 for log in root.glob("*.log"):
                     print(f"--- {log.name} ---\n{log.read_text()}")
