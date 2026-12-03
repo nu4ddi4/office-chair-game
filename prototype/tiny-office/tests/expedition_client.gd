@@ -128,12 +128,9 @@ func _swapped_roles_and_departure() -> bool:
 		return false
 	if not await _until(func(): return results.has(3) and results[3] == [0, true], "swapped roles complete the quiet route"):
 		return false
-	if role == "primary":
-		game.request_expedition.rpc_id(1, game.expedition_id)
-	if not await _until(func(): return game.view.screen == "result" and game.view.replay_status.text == "다시 탐험 1/2", "ready before coworker leaves"):
-		return false
 	if role == "partner":
-		return true
+		return await _until(func(): return game.view.screen == "result" and game.view.replay_status.text == "다시 탐험 1/2", "ready before coworker leaves")
+	game.request_expedition.rpc_id(1, game.expedition_id)
 	return await _until(func(): return game.playing and game.expedition_id == 4 and _ready_state() and _shared()[1] == [true, false], "remaining ready player starts when coworker leaves")
 
 func _climb_to_desk() -> bool:
