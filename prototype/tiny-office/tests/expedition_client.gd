@@ -165,6 +165,16 @@ func _capture_and_retry() -> bool:
 			return false
 		if not await _until(func(): return _progress().chase == Run.Chase.WARNING, "first step starts warning"):
 			return false
+		if not await _move(Office.TRAY_HANDLE):
+			return false
+		await create_timer(4.0).timeout
+		if _progress().chase != Run.Chase.ARMED or _progress().retries != 0:
+			_fail("Retreating to the desk spent the chase or punished the team")
+			return false
+		if not await _move(Vector3(0.58, Office.tray_height(0.58), Office.LOUD_Z)):
+			return false
+		if not await _until(func(): return _progress().chase == Run.Chase.WARNING, "stepping back on restarts the warning"):
+			return false
 	if not await _until(func(): return _progress().retries == 1 and _at_checkpoint(), "capture returns everyone to desk"):
 		return false
 	var progress := _progress()
@@ -231,6 +241,9 @@ func _loud() -> bool:
 		return false
 	if not await _move(Vector3(1.23, 0.60, Office.LOUD_Z)):
 		return false
+	if _progress().chase not in [Run.Chase.WARNING, Run.Chase.PURSUING]:
+		_fail("The noisy route did not start a chase on the tray")
+		return false
 	for step in [
 		Vector3(1.45, 0.72, Office.LOUD_Z),
 		Vector3(1.66, 0.82, Office.LOUD_Z),
@@ -238,9 +251,6 @@ func _loud() -> bool:
 	]:
 		if not await _move(step, true, role == "partner" and Run.on_shelf(step)):
 			return false
-	if _progress().chase not in [Run.Chase.WARNING, Run.Chase.PURSUING, Run.Chase.STOPPED]:
-		_fail("The noisy route did not start a chase")
-		return false
 	return await _reach_button()
 
 func _reach_button() -> bool:

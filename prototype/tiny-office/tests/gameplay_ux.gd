@@ -79,6 +79,29 @@ func _test() -> void:
 	Run.apply_layout(game.office, run.progress)
 	_check(game.office.drawer_handle.global_position.is_equal_approx(Office.DRAWER_OPEN + Office.DRAWER_GRIP), "open grip follows drawer")
 	_check(view.coworker_label.visible, "co-op HUD shows the teammate")
+	# A coworker on the desk must not change the instructions of the runner still below.
+	bodies[0][0] = Office.START
+	bodies[1][0] = Office.CHECKPOINT
+	game.received = [bodies, [run.progress.duplicate(), [true, true], 7, false]]
+	game._apply_state(1.0 / 60.0)
+	game._process(0.016)
+	_check(view.current_help.text.contains("열린 서랍"), "lower worker is guided up the open drawer during a teammate's chase")
+	_check(view.stage_label.text == "책상 아래", "lower worker sees their own stage")
+
+	bodies[0][0] = Vector3(0.0, 0.43, 0.0)
+	bodies[1][0] = Vector3(0.55, Office.tray_height(0.55), Office.LOUD_Z)
+	game.received = [bodies, [run.progress.duplicate(), [true, true], 8, false]]
+	game._apply_state(1.0 / 60.0)
+	game._process(0.016)
+	_check(view.current_help.text.contains("책상 위는 안전"), "worker waiting on the desk is not told to sprint")
+
+	run.progress.turned = true
+	run.progress.fixed = true
+	bodies[0][0] = Vector3(1.025, 0.43, Office.QUIET_Z)
+	game.received = [bodies, [run.progress.duplicate(), [true, true], 9, false]]
+	game._apply_state(1.0 / 60.0)
+	game._process(0.016)
+	_check(view.current_help.text.contains("초록 발판"), "quiet path keeps its own guidance during a metal chase")
 	view.show_pause(true)
 	_check(view.overlay.visible and not view.hud.visible, "pause hides the HUD")
 	view.show_pause(false)

@@ -1,6 +1,12 @@
 extends Node3D
 
 const START := Vector3(-1.52, 0.005, 0.0)
+const DESK_TOP := 0.43
+const DESK_CENTER_X := -0.035
+const DESK_LENGTH := 0.77
+const DESK_WIDTH := 1.18
+const DESK_START := DESK_CENTER_X - DESK_LENGTH / 2.0
+const DESK_END := DESK_CENTER_X + DESK_LENGTH / 2.0
 const CHECKPOINT := Vector3(-0.22, 0.435, 0.0)
 const DRAWER_OPEN := Vector3(-0.52, 0.295, 0.0)
 const DRAWER_CLOSED := Vector3(-0.347, 0.295, 0.0)
@@ -40,7 +46,7 @@ func build(graphics: bool) -> void:
 	_platform(-1.45, 0.0, 0.0, 1.34, 1.12, Color("#827a69"), graphics)
 	_platform(-1.13, 0.105, 0.0, 0.27, 0.41, WOOD, graphics)
 	_platform(-0.82, 0.22, 0.0, 0.32, 0.40, WOOD, graphics)
-	_platform(-0.035, 0.43, 0.0, 0.77, 1.18, WOOD, graphics)
+	_platform(DESK_CENTER_X, DESK_TOP, 0.0, DESK_LENGTH, DESK_WIDTH, WOOD, graphics)
 
 	drawer = _solid(DRAWER_CLOSED, Vector3(0.27, 0.07, 0.36), WOOD.lightened(0.27), graphics)
 	bridge = _platform(0.64, 0.43, QUIET_Z, 0.61, 0.29, GREEN, graphics)
