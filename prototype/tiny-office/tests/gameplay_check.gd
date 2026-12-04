@@ -38,6 +38,9 @@ func _puzzle_rules() -> void:
 	_check(run.interact(0, Office.START, false) == Run.Action.NONE, "fixtures require proximity")
 	_check(run.interact(0, Vector3(-0.71, 0.22, 0.0), false) == Run.Action.DRAWER, "drawer extends at its handle")
 	_check(run.interact(0, Office.BOARD_HANDLE, false) == Run.Action.NONE, "board is unavailable before the checkpoint")
+	bodies[0] = Office.CHECKPOINT + Vector3.UP * 0.06
+	run.tick(0.016, bodies, active, [false, true])
+	_check(not run.progress.checkpoint, "flying over the desk cannot unlock the team checkpoint")
 	bodies[0] = Office.CHECKPOINT
 	run.tick(0.016, bodies, active, [true, true])
 	_check(run.progress.checkpoint, "entering the desk unlocks the shared checkpoint")
@@ -62,13 +65,20 @@ func _puzzle_rules() -> void:
 	_check(run.progress.chase == Run.Chase.WARNING, "first grounded crossing starts a warning")
 	run.tick(Run.WARNING_SECONDS, bodies, active, [true, true])
 	_check(run.progress.chase == Run.Chase.PURSUING, "pursuit starts after the warning")
+	# With a second worker still jumping on the noisy path, retreating alone cannot cancel pursuit.
+	active[1] = true
+	bodies[1] = Vector3(1.0, 0.68, Office.LOUD_Z)
 	bodies[0] = Vector3(Office.CHASE_START + 0.24, 0.44, Office.QUIET_Z)
-	_check(not run.tick(0.24 / Run.CLEANER_SPEED, bodies, active, [true, true]), "the cleaner does not catch players on the quiet route")
-	bodies[0].z = Office.LOUD_Z
+	_check(not run.tick(0.24 / Run.CLEANER_SPEED, bodies, active, [true, false]), "the cleaner does not catch players on the quiet route")
+	_check(run.progress.chase == Run.Chase.PURSUING, "teammate jumping on the metal path keeps pursuit active")
+	bodies[0] = Vector3(0.33, 0.43, Office.LOUD_Z)
+	_check(not run.tick(0.016, bodies, active, [true, false]), "waiting on the desk lip is safe during a partner's chase")
+	bodies[0] = Vector3(0.39, Office.tray_height(0.39), Office.LOUD_Z)
 	_check(run.tick(0.016, bodies, active, [true, true]), "the cleaner catches a player in the noisy lane")
 	_check(run.progress.retries == 1 and run.progress.drawer and run.progress.checkpoint, "capture retains the drawer and checkpoint")
 	_check(not run.progress.fixed and not run.progress.tray and run.progress.clip == Run.CLIP_AVAILABLE, "both routes and the clip are available again")
 
+	active[1] = false
 	bodies[0] = Office.STOP_BUTTON
 	_check(Run.all_on_shelf(bodies, active, [true, true]), "solo arrival is enough")
 	active[1] = true

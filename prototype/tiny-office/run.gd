@@ -85,16 +85,24 @@ func interact(seat: int, at: Vector3, team_ready: bool) -> Action:
 
 func tick(delta: float, bodies: Array, active: Array, grounded: Array) -> bool:
 	var entered_tray := false
+	var team_clear := true
 	for i in range(active.size()):
 		var at: Vector3 = bodies[i]
 		if not active[i]:
 			continue
 		if grounded[i] and _on_tray(at):
 			entered_tray = true
-		if absf(at.z) <= 0.58 and at.x >= -0.42 and at.x <= 0.35 and at.y >= 0.429:
+		if not grounded[i] or _in_metal_lane(at):
+			team_clear = false
+		if grounded[i] and at.x >= Office.DESK_START and at.x <= Office.DESK_END \
+				and absf(at.z) <= Office.DESK_WIDTH / 2.0 and absf(at.y - Office.DESK_TOP) <= 0.012:
 			progress.checkpoint = true
 
-	if progress.chase == Chase.ARMED and entered_tray:
+	if team_clear and progress.chase in [Chase.WARNING, Chase.PURSUING, Chase.STOPPED]:
+		progress.chase = Chase.ARMED
+		progress.cleaner_x = Office.CHASE_START
+		warning_left = 0.0
+	elif progress.chase == Chase.ARMED and entered_tray:
 		progress.chase = Chase.WARNING
 		warning_left = WARNING_SECONDS
 	elif progress.chase == Chase.WARNING:
@@ -105,12 +113,16 @@ func tick(delta: float, bodies: Array, active: Array, grounded: Array) -> bool:
 		progress.cleaner_x += delta * CLEANER_SPEED
 		for i in range(active.size()):
 			var at: Vector3 = bodies[i]
-			if active[i] and not on_shelf(at) and at.x >= 0.30 and at.y >= 0.39 and absf(at.z - Office.LOUD_Z) <= 0.18 and absf(at.x - progress.cleaner_x) <= 0.105:
+			if active[i] and _in_metal_lane(at) and absf(at.x - progress.cleaner_x) <= 0.105:
 				_reset_route()
 				return true
 		if progress.cleaner_x >= Office.CHASE_END:
 			progress.chase = Chase.STOPPED
 	return false
+
+static func _in_metal_lane(at: Vector3) -> bool:
+	return (at.x > Office.DESK_END and at.x < Office.SHELF_START
+		and at.y >= 0.39 and absf(at.z - Office.LOUD_Z) <= 0.18)
 
 static func _on_tray(at: Vector3) -> bool:
 	return (at.x >= 0.37 and at.x <= Office.TRAY_END

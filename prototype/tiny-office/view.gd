@@ -434,10 +434,13 @@ func _build_hud() -> void:
 func _time(seconds: int) -> String:
 	return "%02d:%02d" % [floori(seconds / 60.0), seconds % 60]
 
-func update_expedition(progress: Dictionary, seconds: int, prompt: String, coworker: String, first_person: bool) -> void:
+func update_expedition(progress: Dictionary, at: Vector3, seconds: int, prompt: String, coworker: String, first_person: bool) -> void:
 	clock_label.text = _time(seconds)
 	objective.text = "선반 위 비상 정지 버튼에 도착"
-	stage_label.text = "책상 체크포인트" if progress.checkpoint else "책상 아래"
+	var below_desk := at.x < Run.Office.DESK_START or at.y < Run.Office.DESK_TOP - 0.012
+	var on_shelf := Run.on_shelf(at)
+	var on_quiet_path := at.x > Run.Office.DESK_END and at.z < 0.0
+	stage_label.text = "책상 체크포인트"
 	match progress.chase:
 		Run.Chase.ARMED:
 			stage_label.text = "주의 · 금속판에 오르면 추격 시작"
@@ -445,16 +448,29 @@ func update_expedition(progress: Dictionary, seconds: int, prompt: String, cowor
 			stage_label.text = "청소기가 켜집니다! · 높은 선반으로"
 		Run.Chase.PURSUING:
 			stage_label.text = "추격 중 · 높은 선반으로!"
+	if below_desk:
+		stage_label.text = "책상 아래"
+	elif on_shelf:
+		stage_label.text = "비상 정지 선반"
+	elif on_quiet_path:
+		stage_label.text = "초록 판자 길"
 	coworker_label.text = coworker
 	coworker_label.visible = not coworker.is_empty()
 	if Input.mouse_mode != Input.MOUSE_MODE_CAPTURED and DisplayServer.get_name() != "headless":
 		current_help.text = "클릭하면 시점 조작을 다시 켭니다."
 	elif not prompt.is_empty():
 		current_help.text = prompt
-	elif not progress.checkpoint:
-		current_help.text = "상자를 밟고 올라가 서랍 손잡이에 다가가세요."
+	elif below_desk or not progress.checkpoint:
+		current_help.text = "열린 서랍을 밟고 책상 위로 올라가세요." if progress.drawer else "상자를 밟고 올라가 서랍 손잡이에 다가가세요."
+	elif on_shelf:
+		current_help.text = "선반 위 비상 정지 버튼에 다가가세요."
+	elif on_quiet_path:
+		current_help.text = "초록 발판을 따라 선반으로 올라가세요."
 	elif progress.chase in [Run.Chase.WARNING, Run.Chase.PURSUING]:
-		current_help.text = "받침대를 건너 발판을 딛고 선반으로 올라가세요."
+		if at.x <= Run.Office.DESK_END:
+			current_help.text = "책상 위는 안전합니다. 동료를 기다리거나 초록 길로 가세요."
+		else:
+			current_help.text = "받침대를 건너 발판을 딛고 선반으로 올라가세요."
 	elif progress.turned and not progress.fixed:
 		current_help.text = "초록 판자 끝의 홈에서 길을 고정하세요."
 	elif not progress.fixed and not progress.tray:

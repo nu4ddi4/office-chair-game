@@ -558,7 +558,7 @@ func begin_expedition(id: int, assignment: int, at: Vector3, progress: Dictionar
 	Run.apply_layout(office, progress)
 	playing = true
 	view.show_play()
-	view.update_expedition(progress, 0, "", "", first_person)
+	view.update_expedition(progress, at, 0, "", "", first_person)
 	view.reset_camera(at)
 	view.play_sound("start")
 
@@ -811,7 +811,7 @@ func _process(delta: float) -> void:
 	var coworker := ""
 	if remote_visible:
 		coworker = "동료 · 선반 도착" if remote_grounded and Run.on_shelf(remote_position) else "동료 · 이동 중"
-	view.update_expedition(progress, latest_state[2], prompt, coworker, first_person)
+	view.update_expedition(progress, actor.position, latest_state[2], prompt, coworker, first_person)
 
 func _unhandled_input(event: InputEvent) -> void:
 	if server_mode or not playing:
