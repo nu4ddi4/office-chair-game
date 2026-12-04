@@ -224,6 +224,9 @@ func _box(parent: Node3D, at: Vector3, size: Vector3, color: Color, material: St
 	visual.mesh = box
 	visual.material_override = material
 	visual.position = at
+	# Millimetre-thin trim (ticks, labels, stripes) casts no shadow worth a shadow-pass draw.
+	if minf(size.x, minf(size.y, size.z)) < 0.004:
+		visual.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	parent.add_child(visual)
 	return visual
 
@@ -364,8 +367,21 @@ func _pbr(name: String, tiles_per_unit: float, tint := Color.WHITE, roughness :=
 # Places a model so its bounds fill `size` (in the model's own axes, before `yaw`), standing on
 # `at`. With `uniform` the largest scale that still fits is used on all axes.
 func _prop(parent: Node3D, name: String, at: Vector3, size: Vector3, yaw := 0.0, uniform := false) -> Node3D:
-	var model: Node3D = (load(PROP_PATH % [name, name]) as PackedScene).instantiate()
-	var bounds := _model_bounds(model)
+	var model := _load_prop(name)
+	var holder := Node3D.new()
+	holder.name = name
+	holder.position = at
+	holder.rotation.y = yaw
+	parent.add_child(holder)
+	model.transform = _fit(_model_bounds(model), size, uniform)
+	holder.add_child(model)
+	return holder
+
+func _load_prop(name: String) -> Node3D:
+	return (load(PROP_PATH % [name, name]) as PackedScene).instantiate()
+
+# The model transform that scales `bounds` to `size` and stands it, centred, on the origin.
+func _fit(bounds: AABB, size: Vector3, uniform: bool) -> Transform3D:
 	var fit := size / bounds.size
 	if uniform:
 		var smallest := INF
@@ -373,30 +389,40 @@ func _prop(parent: Node3D, name: String, at: Vector3, size: Vector3, yaw := 0.0,
 			if size[axis] > 0.0:
 				smallest = minf(smallest, fit[axis])
 		fit = Vector3.ONE * smallest
-	var holder := Node3D.new()
-	holder.name = name
-	holder.position = at
-	holder.rotation.y = yaw
-	parent.add_child(holder)
-	model.scale = fit
 	var center := bounds.get_center()
-	model.position = -Vector3(center.x * fit.x, bounds.position.y * fit.y, center.z * fit.z)
-	holder.add_child(model)
-	return holder
+	return Transform3D(Basis.from_scale(fit), -Vector3(center.x * fit.x, bounds.position.y * fit.y, center.z * fit.z))
 
 func _model_bounds(model: Node3D) -> AABB:
 	var bounds := AABB()
 	var first := true
 	for mesh in model.find_children("*", "MeshInstance3D", true, false):
-		var to_model := Transform3D()
-		var node: Node = mesh
-		while node != model:
-			to_model = (node as Node3D).transform * to_model
-			node = node.get_parent()
-		var box: AABB = to_model * (mesh as MeshInstance3D).get_aabb()
+		var box: AABB = _to_model(model, mesh) * (mesh as MeshInstance3D).get_aabb()
 		bounds = box if first else bounds.merge(box)
 		first = false
 	return bounds
+
+func _to_model(model: Node3D, part: Node3D) -> Transform3D:
+	var result := Transform3D()
+	var node: Node = part
+	while node != model:
+		result = (node as Node3D).transform * result
+		node = node.get_parent()
+	return result
+
+# Many copies of one model, drawn as one MultiMesh per part: a draw call per part, not per copy.
+# `placements` are the model's transforms in this node's space.
+func _prop_copies(model: Node3D, placements: Array[Transform3D]) -> void:
+	for part in model.find_children("*", "MeshInstance3D", true, false):
+		var to_model := _to_model(model, part)
+		var copies := MultiMesh.new()
+		copies.transform_format = MultiMesh.TRANSFORM_3D
+		copies.mesh = (part as MeshInstance3D).mesh
+		copies.instance_count = placements.size()
+		for i in placements.size():
+			copies.set_instance_transform(i, placements[i] * to_model)
+		var instance := MultiMeshInstance3D.new()
+		instance.multimesh = copies
+		add_child(instance)
 
 func _forward_plus() -> bool:
 	return RenderingServer.get_current_rendering_method() != "gl_compatibility"
@@ -535,6 +561,9 @@ func _dress_bookcase(slab: StaticBody3D) -> void:
 	_prop(self, "wooden_bookshelf_worn", Vector3(center_x, FLOOR_Y, 0), Vector3(1.20, height, depth), -PI / 2.0)
 	# Its shelf boards sit at these heights in the model (out of 2.063), so the sets stand on them.
 	var scale := height / 2.063
+	var books := _load_prop("book_encyclopedia_set_01")
+	var bounds := _model_bounds(books)
+	var placements: Array[Transform3D] = []
 	for board_y in [0.06, 0.35, 0.63, 0.92, 1.23, 1.62]:
 		var y: float = FLOOR_Y + board_y * scale
 		var z := -0.5
@@ -543,9 +572,12 @@ func _dress_bookcase(slab: StaticBody3D) -> void:
 			if z + wide > 0.52:
 				break
 			if _rng.randf() < 0.85:
-				var books := _prop(self, "book_encyclopedia_set_01", Vector3(front + depth * 0.45, y, z + wide / 2.0), Vector3(wide, 0.0, 0.0), -PI / 2.0, true)
-				books.scale.y = minf(1.0, 0.16 / (0.237 * wide / 0.551))
+				var squash := minf(1.0, 0.16 / (0.237 * wide / 0.551))
+				var spot := Transform3D(Basis(Vector3.UP, -PI / 2.0) * Basis.from_scale(Vector3(1.0, squash, 1.0)), Vector3(front + depth * 0.45, y, z + wide / 2.0))
+				placements.append(spot * _fit(bounds, Vector3(wide, 0.0, 0.0), true))
 			z += wide + _rng.randf_range(0.01, 0.05)
+	_prop_copies(books, placements)
+	books.free()
 
 func _eraser(at: Vector3) -> void:
 	var block := _box(self, at + Vector3.UP * 0.012, Vector3(0.10, 0.024, 0.034), Color("#f2b8b0"), _mat(Color("#f2b8b0"), 0.95))

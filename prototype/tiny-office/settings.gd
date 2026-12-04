@@ -9,9 +9,17 @@ var invert_y := false
 var fov := 74.0
 var volume := 0.8
 var fullscreen := false
-## Graphics quality: 0 low, 1 medium, 2 high.
-var quality := 2
+## Graphics quality: 0 low, 1 medium, 2 high. Until the player picks one, it follows the GPU.
+var quality := default_quality()
 var best_seconds := 0
+
+static func default_quality() -> int:
+	match RenderingServer.get_video_adapter_type():
+		RenderingDevice.DEVICE_TYPE_DISCRETE_GPU:
+			return 2
+		RenderingDevice.DEVICE_TYPE_INTEGRATED_GPU:
+			return 1
+	return 0
 
 func load_saved() -> void:
 	var file := ConfigFile.new()
