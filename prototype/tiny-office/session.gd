@@ -465,7 +465,9 @@ func _valid_download(path: String, asset: Dictionary) -> bool:
 	return file != null and file.get_length() == int(asset.size) and FileAccess.get_sha256(path) == asset.sha256
 
 func _download_finished(result: int, status: int, headers: PackedStringArray, _body: PackedByteArray, destination: String, directory: String) -> void:
-	if from_release and not release_redirected and result == HTTPRequest.RESULT_SUCCESS and status in [301, 302, 303, 307, 308]:
+	# Godot reports 301/302 as a redirect-limit result when redirects are disabled.
+	var redirect_response := result in [HTTPRequest.RESULT_SUCCESS, HTTPRequest.RESULT_REDIRECT_LIMIT_REACHED]
+	if from_release and not release_redirected and redirect_response and status in [301, 302, 303, 307, 308]:
 		var redirect := Updates.release_redirect(headers)
 		if not redirect.is_empty():
 			release_redirected = true
