@@ -8,6 +8,7 @@ const MUTED = Color("#4c6159")
 const DARK_GLASS = Color(0.084, 0.151, 0.14, 0.93)
 const LIGHT_TEXT = Color("#faf4df")
 const Audio = preload("res://audio.gd")
+const Run = preload("res://run.gd")
 
 var session: Node3D
 var camera: Camera3D
@@ -23,13 +24,12 @@ var clock_label: Label
 var objective: Label
 var coworker_label: Label
 var current_help: Label
+var replay_status: Label
+var replay_button: Button
 var feedback: Label
 var toast: Label
 var toast_left := 0.0
-var countdown_label: Label
-var countdown_left := 0.0
 var audio
-var tasks_complete: Array = [false, false]
 var address = "127.0.0.1"
 var port = "30820"
 var room = ""
@@ -37,6 +37,7 @@ var screen = ""
 var history
 var key_visible := false
 var paste_hint: Label
+var release_button: Button
 
 func configure(owner_node: Node3D) -> void:
 	session = owner_node
@@ -73,6 +74,11 @@ func configure(owner_node: Node3D) -> void:
 	sheet.add_child(form)
 	history = session.get("client_history")
 	var last: Dictionary = history.latest() if history != null else {}
+	if session.uses_public_server():
+		address = session.PUBLIC_SERVER
+		port = "443"
+		if last.get("address") != address:
+			last.clear()
 	if not last.is_empty():
 		address = str(last["address"])
 		port = str(int(last["port"]))
@@ -142,8 +148,6 @@ func _clear_form() -> void:
 	for child in form.get_children():
 		form.remove_child(child)
 		child.queue_free()
-	countdown_label = null
-	countdown_left = 0.0
 	overlay.show()
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 
@@ -153,7 +157,7 @@ func show_connect(message: String) -> void:
 	hud.hide()
 	key_visible = false
 	_label(form, "SMALL BUSINESS", 39)
-	_label(form, "작은 직원들의 세 판짜리 근무조입니다.", 17, MUTED)
+	_label(form, "책상에서 선반까지 함께 탐험하세요.", 17, MUTED)
 	var recent_box = VBoxContainer.new()
 	recent_box.name = "RecentBox"
 	recent_box.add_theme_constant_override("separation", 4)
@@ -166,6 +170,10 @@ func show_connect(message: String) -> void:
 	var port_input = _field(row, "UDP 포트", port, 5)
 	port_input.name = "PortField"
 	port_input.custom_minimum_size.x = 88
+	var fixed: bool = session.uses_public_server()
+	row.visible = not fixed
+	var update_port = func(): port_input.get_parent().visible = not ConnectHistory.is_websocket(host_input.text.strip_edges())
+	host_input.text_changed.connect(func(_value): update_port.call())
 	var key_stack = VBoxContainer.new()
 	form.add_child(key_stack)
 	var key_caption = HBoxContainer.new()
@@ -184,7 +192,7 @@ func show_connect(message: String) -> void:
 	key_input.text = room
 	# A whole connection line is pasted here, so this field holds more than a 64-character key:
 	# "tiny-office.example.com:30820 " plus a 36-character key is already 66 characters.
-	key_input.max_length = 128
+	key_input.max_length = 384
 	key_input.secret = true
 	key_input.custom_minimum_size.y = 38
 	key_stack.add_child(key_input)
@@ -196,6 +204,10 @@ func show_connect(message: String) -> void:
 	if not message.is_empty():
 		_label(form, message, 14, Color("#a94d30")).autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	var join = func():
+		if fixed:
+			room = key_input.text.strip_edges()
+			session.connect_room(address, 443, room)
+			return
 		var values := _connection_values(host_input.text, port_input.text, key_input.text)
 		address = str(values["address"])
 		port = str(values["port"])
@@ -209,9 +221,22 @@ func show_connect(message: String) -> void:
 	var paste = _button(actions, "한 줄 붙여넣기", func(): _use_pasted(DisplayServer.clipboard_get(), host_input, port_input, key_input))
 	paste.name = "PasteButton"
 	paste.custom_minimum_size.x = 132
-	_render_recent(recent_box, host_input, port_input, key_input)
+	paste.visible = not fixed
+	if not fixed:
+		_render_recent(recent_box, host_input, port_input, key_input)
+		update_port.call()
+	release_button = _button(form, "", session.show_release_update)
+	set_release_offer(str(session.release_offer.get("version", "")))
 	key_input.text_submitted.connect(func(_value): join.call())
-	host_input.grab_focus()
+	if fixed:
+		key_input.grab_focus()
+	else:
+		host_input.grab_focus()
+
+func set_release_offer(version: String) -> void:
+	if screen == "connect" and is_instance_valid(release_button):
+		release_button.visible = not version.is_empty()
+		release_button.text = "새 버전 %s 받기" % version
 
 ## The address, port and key the join button uses.
 ##
@@ -221,10 +246,10 @@ func show_connect(message: String) -> void:
 func _connection_values(host_text: String, port_text: String, key_text: String) -> Dictionary:
 	var pasted := ConnectHistory.parse(key_text)
 	if ConnectHistory.is_complete(pasted):
-		return {"address": str(pasted["address"]), "port": str(int(pasted["port"])), "key": str(pasted["key"])}
+		return {"address": str(pasted["address"]), "port": str(int(pasted.get("port", 443))), "key": str(pasted["key"])}
 	var combined := ConnectHistory.parse("%s %s %s" % [host_text, port_text, key_text])
 	if ConnectHistory.is_complete(combined):
-		return {"address": str(combined["address"]), "port": str(int(combined["port"])), "key": str(combined["key"])}
+		return {"address": str(combined["address"]), "port": str(int(combined.get("port", 443))), "key": str(combined["key"])}
 	return {"address": host_text.strip_edges(), "port": port_text.strip_edges(), "key": key_text}
 
 ## Fills the connect fields from one pasted line such as "1.2.3.4:30820 room key".
@@ -235,6 +260,7 @@ func _use_pasted(text: String, host_input: LineEdit, port_input: LineEdit, key_i
 		return false
 	if parsed.has("address"):
 		host_input.text = str(parsed["address"])
+		host_input.text_changed.emit(host_input.text)
 	if parsed.has("port"):
 		port_input.text = str(int(parsed["port"]))
 	if parsed.has("key"):
@@ -276,6 +302,8 @@ func _render_recent(box: VBoxContainer, host_input: LineEdit, port_input: LineEd
 		index += 1
 
 func _recent_text(entry: Dictionary) -> String:
+	if ConnectHistory.is_websocket(str(entry["address"])):
+		return str(entry["address"])
 	return "%s:%d · 방 키 %d자" % [entry["address"], int(entry["port"]), str(entry["key"]).length()]
 
 func _use_entry(entry: Dictionary, host_input: LineEdit, port_input: LineEdit, key_input: LineEdit) -> void:
@@ -283,6 +311,7 @@ func _use_entry(entry: Dictionary, host_input: LineEdit, port_input: LineEdit, k
 	port = str(int(entry["port"]))
 	room = str(entry["key"])
 	host_input.text = address
+	host_input.text_changed.emit(host_input.text)
 	port_input.text = port
 	key_input.text = room
 	paste_hint.text = "최근 접속 정보로 채웠습니다."
@@ -295,44 +324,60 @@ func show_wait(message: String) -> void:
 	_label(form, message, 16, MUTED).autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_button(form, "연결 취소", session.leave_room)
 
-func show_lobby(participants: int, late: bool) -> void:
-	screen = "waiting_round" if late else "lobby"
+func show_update(version: String, filename: String, required: bool, downloading: bool, directory: String, message := "", github_release := false) -> void:
+	screen = "update"
 	_clear_form()
 	hud.hide()
-	_label(form, "근무 대기실", 36)
+	_label(form, "업데이트 %s" % version, 33)
+	_label(form, filename, 16, MUTED)
+	if not message.is_empty():
+		_label(form, message, 16, MUTED).autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	if downloading:
+		_label(form, "서버에서 다운로드 중입니다.", 16, MUTED)
+	elif directory.is_empty():
+		var detail := "이 방에 참가하려면 업데이트가 필요합니다." if required else "이 방에서 새 버전을 받을 수 있습니다."
+		if github_release:
+			detail = "GitHub에서 새 버전을 받을 수 있습니다."
+		_label(form, detail, 16, MUTED)
+		_button(form, "업데이트 받기", session.download_update)
+	else:
+		_label(form, "검증한 설치 파일을 저장했습니다.", 16, MUTED)
+		_button(form, "다운로드 폴더 열기", func(): OS.shell_open(ProjectSettings.globalize_path(directory)))
+	if not required and not downloading and not github_release:
+		_button(form, "현재 버전으로 참가", session.skip_update)
+	_button(form, "돌아가기", session.dismiss_update)
+
+func show_lobby(participants: int) -> void:
+	screen = "lobby"
+	_clear_form()
+	hud.hide()
+	_label(form, "탐험 대기실", 36)
 	_label(form, "참가자 %d/2" % participants, 17, MUTED)
-	if late:
-		_label(form, "현재 진행 중인 판이 끝나면 합류합니다.", 16, MUTED)
-	else:
-		_label(form, "혼자 시작하거나 동료를 기다릴 수 있습니다.", 16, MUTED)
-		_button(form, "근무 시작", func(): session.request_shift.rpc_id(1, session.round_id))
+	_label(form, "혼자 시작하거나 동료를 기다릴 수 있습니다.", 16, MUTED)
+	_button(form, "탐험 시작", func(): session.request_expedition.rpc_id(1, session.expedition_id))
 	_button(form, "방 나가기", session.leave_room)
 
-## The round result, with the seconds left before the next round when the server knows them.
-## A worker who joins while a round is being shown gets the time actually left instead of a
-## fresh intermission.
-func show_result(number: int, final: bool, seconds: int, total: int, remaining := -1) -> void:
-	screen = "shift_result" if final else "round_result"
+func show_result(seconds: int, retries: int) -> void:
+	screen = "result"
 	_clear_form()
 	hud.hide()
-	_label(form, "퇴근" if final else "근무 %d/%d 완료" % [number, session.SHIFT_ROUNDS], 39)
-	_label(form, "완료한 업무 %d개 · 근무 시간 %s" % [total, _time(seconds)], 17, MUTED)
-	if final:
-		play_sound("shift")
-		_button(form, "새 근무조 시작", func(): session.request_shift.rpc_id(1, session.round_id))
-	else:
-		play_sound("round")
-		countdown_left = float(remaining) if remaining >= 0 else float(session.INTERMISSION_SECONDS)
-		countdown_label = _label(form, _countdown_text(), 17, ACCENT)
+	_label(form, "비상 정지 완료", 39)
+	_label(form, "탐험 시간 %s · 청소기에 붙잡힌 횟수 %d" % [_time(seconds), retries], 17, MUTED)
+	play_sound("finish")
+	replay_status = _label(form, "", 17, MUTED)
+	replay_button = _button(form, "다시 탐험하기", func(): session.request_expedition.rpc_id(1, session.expedition_id))
 	_button(form, "방 나가기", session.leave_room)
 
-func _countdown_text() -> String:
-	var left := ceili(maxf(countdown_left, 0.0))
-	if left <= 0:
-		return "다음 판이 곧장 시작됩니다."
-	return "다음 판까지 %d초" % left
+func update_replay(ready: int, participants: int, own_ready: bool) -> void:
+	replay_status.visible = participants > 1
+	replay_status.text = "다시 탐험 %d/%d" % [ready, participants]
+	replay_button.disabled = own_ready
+	replay_button.text = "동료 기다리는 중" if own_ready else "다시 탐험하기"
 
 func show_play() -> void:
+	if screen != "play" and screen != "pause" and toast != null:
+		toast.hide()
+		toast_left = 0.0
 	screen = "play"
 	overlay.hide()
 	hud.show()
@@ -346,11 +391,11 @@ func show_pause(pause: bool) -> void:
 	_clear_form()
 	hud.hide()
 	_label(form, "조작 일시 중지", 33)
-	_label(form, "근무는 계속 진행됩니다.", 16, MUTED)
+	_label(form, "탐험은 계속 진행됩니다.", 16, MUTED)
 	_button(form, "돌아가기", func(): session.suppress_input = false; show_play())
 	_button(form, "방 나가기", session.leave_room)
 
-## Short message over the play area, such as a finished task or a fallen worker.
+## Short notification over the play area.
 func notify(text: String) -> void:
 	if toast == null:
 		return
@@ -362,16 +407,11 @@ func play_sound(cue: String) -> void:
 	if audio != null:
 		audio.play(cue)
 
-## Runs every frame from the session: fades the toast and counts down to the next round.
 func tick(delta: float) -> void:
 	if toast_left > 0.0:
 		toast_left -= delta
 		if toast_left <= 0.0 and toast != null:
 			toast.hide()
-	if countdown_left > 0.0:
-		countdown_left = maxf(countdown_left - delta, 0.0)
-		if countdown_label != null and is_instance_valid(countdown_label):
-			countdown_label.text = _countdown_text()
 
 func _build_hud() -> void:
 	hud = Control.new()
@@ -420,40 +460,50 @@ func _build_hud() -> void:
 func _time(seconds: int) -> String:
 	return "%02d:%02d" % [floori(seconds / 60.0), seconds % 60]
 
-func update_round(number: int, complete: Array, holding: int, seconds: int, first_person: bool, coworker: Dictionary = {}) -> void:
-	tasks_complete = complete
-	var left := 0
-	for done in complete:
-		if not done:
-			left += 1
-	stage_label.text = "근무 %d/%d · 남은 업무 %d" % [number, session.SHIFT_ROUNDS, left]
+func update_expedition(progress: Dictionary, at: Vector3, seconds: int, prompt: String, coworker: String, first_person: bool) -> void:
 	clock_label.text = _time(seconds)
-	objective.text = "%s  USB → 컴퓨터 옆 파란 표식\n%s  서류 → 노란 트레이" % [_mark(0), _mark(1)]
-	coworker_label.text = _coworker_text(coworker)
-	if holding >= 0:
-		current_help.text = ("USB" if holding == 0 else "서류") + " · E 놓기 / 왼쪽 클릭 던지기"
-	elif Input.mouse_mode != Input.MOUSE_MODE_CAPTURED:
+	objective.text = "선반 위 비상 정지 버튼에 도착"
+	var below_desk := at.x < Run.Office.DESK_START or at.y < Run.Office.DESK_TOP - 0.012
+	var on_shelf := Run.on_shelf(at)
+	var on_quiet_path := at.x > Run.Office.DESK_END and at.z < 0.0
+	stage_label.text = "책상 체크포인트"
+	match progress.chase:
+		Run.Chase.ARMED:
+			stage_label.text = "주의 · 금속판에 오르면 추격 시작"
+		Run.Chase.WARNING:
+			stage_label.text = "청소기가 켜집니다! · 높은 선반으로"
+		Run.Chase.PURSUING:
+			stage_label.text = "추격 중 · 높은 선반으로!"
+	if below_desk:
+		stage_label.text = "책상 아래"
+	elif on_shelf:
+		stage_label.text = "비상 정지 선반"
+	elif on_quiet_path:
+		stage_label.text = "초록 판자 길"
+	coworker_label.text = coworker
+	coworker_label.visible = not coworker.is_empty()
+	if Input.mouse_mode != Input.MOUSE_MODE_CAPTURED and DisplayServer.get_name() != "headless":
 		current_help.text = "클릭하면 시점 조작을 다시 켭니다."
+	elif not prompt.is_empty():
+		current_help.text = prompt
+	elif below_desk or not progress.checkpoint:
+		current_help.text = "열린 서랍을 밟고 책상 위로 올라가세요." if progress.drawer else "상자를 밟고 올라가 서랍 손잡이에 다가가세요."
+	elif on_shelf:
+		current_help.text = "선반 위 비상 정지 버튼에 다가가세요."
+	elif on_quiet_path:
+		current_help.text = "초록 발판을 따라 선반으로 올라가세요."
+	elif progress.chase in [Run.Chase.WARNING, Run.Chase.PURSUING]:
+		if at.x <= Run.Office.DESK_END:
+			current_help.text = "책상 위는 안전합니다. 동료를 기다리거나 초록 길로 가세요."
+		else:
+			current_help.text = "받침대를 건너 발판을 딛고 선반으로 올라가세요."
+	elif progress.turned and not progress.fixed:
+		current_help.text = "초록 판자 끝의 홈에서 길을 고정하세요."
+	elif not progress.fixed and not progress.tray:
+		current_help.text = "책상 위에서 초록 판자와 금속 받침대를 살펴보세요."
 	else:
-		current_help.text = "E 가까운 물건 잡기 · 같은 색 표식으로 운반"
+		current_help.text = "열린 길을 따라 선반으로 올라가세요."
 	feedback.text = "WASD 이동    Space 점프    V %s 전환    Esc 메뉴" % ("3인칭" if first_person else "1인칭")
-
-func _mark(index: int) -> String:
-	return "✔" if index < tasks_complete.size() and tasks_complete[index] else "□"
-
-func _coworker_text(coworker: Dictionary) -> String:
-	if coworker.is_empty():
-		return ""
-	if not bool(coworker.get("present", false)):
-		if bool(coworker.get("had", false)):
-			return "동료 나감 · 혼자 마무리합니다"
-		return "혼자 근무 중"
-	var holding := int(coworker.get("holding", -1))
-	if holding == 0:
-		return "동료 · USB 운반 중"
-	if holding == 1:
-		return "동료 · 서류 운반 중"
-	return "동료 · 이동 중"
 
 func reset_camera(at: Vector3) -> void:
 	camera_anchor = at + Vector3.UP * 0.108

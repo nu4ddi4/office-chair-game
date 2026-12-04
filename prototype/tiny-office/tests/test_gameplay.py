@@ -1,4 +1,4 @@
-"""Run the headless gameplay checks: goal boxes, coyote time, jump buffer, seats."""
+"""Run the headless gameplay checks: puzzle rules, coyote time, jump buffer, seats."""
 
 import argparse
 import os

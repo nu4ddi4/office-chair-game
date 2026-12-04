@@ -3,6 +3,7 @@
 
 import argparse
 import hashlib
+import json
 import os
 from pathlib import Path
 import re
@@ -31,6 +32,7 @@ ARTIFACT_NAMES = (
     "TinyOffice.exe",
     "install-linux.sh",
     "SHA256SUMS.txt",
+    "client-updates.json",
 )
 
 
@@ -108,18 +110,22 @@ Priority: optional
 Installed-Size: {installed_kib}
 Depends: libc6, libgcc-s1, libstdc++6, libfontconfig1, libx11-6, libxcursor1, libxinerama1, libxrandr2, libxi6, libxrender1, libasound2t64 | libasound2, libpulse0, libgl1, libvulkan1, libwayland-client0, libwayland-cursor0, libwayland-egl1, libxkbcommon0
 Recommends: libgl1-mesa-dri, libegl1
-Description: SMALL BUSINESS cooperative office-shift prototype
- Two tiny workers carry a USB drive and a stack of papers across a desk
- for three rounds in a row.
+Description: SMALL BUSINESS cooperative office climbing puzzle
+ One or two tiny workers climb from beneath a desk to a high shelf,
+ crossing a quiet plank or outrunning a cleaner along a metal ramp.
 """
 
 
-def build_deb(bundle, work):
+def project_version():
     project_config = (PROJECT / "project.godot").read_text(encoding="utf-8")
     version = re.search(r'^config/version="(\d+\.\d+\.\d+)"$', project_config, re.MULTILINE)
     if version is None:
         raise ValueError("Expected a semantic config/version in project.godot")
-    version = version.group(1)
+    return version.group(1)
+
+
+def build_deb(bundle, work):
+    version = project_version()
     staging = work / "debian"
     files = (
         (bundle / "tiny-office", "usr/bin/tiny-office", 0o755),
@@ -164,6 +170,29 @@ def clean_distribution(output):
                 path.unlink()
                 removed.append(path.name)
     return removed
+
+
+def update_manifest(artifacts, work):
+    version = project_version()
+    by_name = {path.name: path for path in artifacts}
+    assets = {}
+    candidates = {
+        "windows": ("TinyOffice-Windows.zip",),
+        "linux": (f"{PACKAGE_NAME}_{version}_amd64.deb", "TinyOffice-Linux.tar.gz"),
+    }
+    for platform, names in candidates.items():
+        for name in names:
+            if name in by_name:
+                path = by_name[name]
+                with path.open("rb") as package:
+                    digest = hashlib.file_digest(package, "sha256").hexdigest()
+                assets[platform] = {"file": name, "sha256": digest, "size": path.stat().st_size}
+                break
+    if not assets:
+        return None
+    manifest = work / "client-updates.json"
+    manifest.write_text(json.dumps({"version": version, "assets": assets}, indent=2) + "\n", encoding="utf-8")
+    return manifest
 
 
 def publish_artifacts(artifacts, output):
@@ -232,6 +261,9 @@ def main():
                 installer = work / "install-linux.sh"
                 shutil.copy2(PROJECT / installer.name, installer)
                 artifacts.append(installer)
+        manifest = update_manifest(artifacts, work)
+        if manifest is not None:
+            artifacts.append(manifest)
         publish_artifacts(artifacts, output)
 
 

@@ -1,7 +1,6 @@
 extends SceneTree
 
-## Headless checks for the drawn destination markers, coyote time / jump buffer
-## and seat assignment. Runs without a display or a network:
+## Headless checks for puzzle rules, jump timing and seat assignment.
 ##   godot --headless --path prototype/tiny-office --script res://tests/gameplay_check.gd
 
 const Office = preload("res://office.gd")
@@ -11,9 +10,6 @@ const Session = preload("res://session.gd")
 
 var checks := 0
 var failures := 0
-
-class Actor extends Node3D:
-	var direction := Vector2.ZERO
 
 func _initialize() -> void:
 	_run.call_deferred()
@@ -25,73 +21,73 @@ func _check(ok: bool, label: String, detail := "") -> void:
 	print("%s %s%s" % ["ok  " if ok else "FAIL", label, "" if detail.is_empty() else " — " + detail])
 
 func _tick(runner, axis: Vector2, jump: bool, delta := 1.0 / 60.0) -> void:
-	runner.move_input(axis, jump, delta, false)
+	runner.move_input(axis, jump, delta)
 	await physics_frame
 
 func _run() -> void:
-	await _goal_boxes()
+	_puzzle_rules()
 	await _coyote_and_buffer()
 	_seats()
 	print("GAMEPLAY_CHECK checks=%d failures=%d" % [checks, failures])
 	quit(1 if failures > 0 else 0)
 
-func _goal_boxes() -> void:
-	var office = Office.new()
-	root.add_child(office)
-	office.build(false)
-	var actors := []
-	for i in 2:
-		var actor := Actor.new()
-		actor.position = Vector3(0, 0.805, 0.30)
-		root.add_child(actor)
-		actors.append(actor)
-	var run = Run.new()
-	run.office = office
-	run.players = actors
-	# Positions inside the picture must be accepted, positions outside must not.
-	# Blue marker is 0.15 x 0.13, yellow is 0.25 x 0.19 (half extents below).
-	var cases := [
-		["blue centre", 0, Vector3(0.000, 0, 0.000), true],
-		["blue x edge", 0, Vector3(0.074, 0, 0.000), true],
-		["blue corner", 0, Vector3(0.070, 0, 0.060), true],
-		["blue past x edge", 0, Vector3(0.080, 0, 0.000), false],
-		["blue past z edge", 0, Vector3(0.000, 0, 0.070), false],
-		["yellow centre", 1, Vector3(0.000, 0, 0.000), true],
-		["yellow long end", 1, Vector3(0.115, 0, 0.000), true],
-		["yellow near edge", 1, Vector3(0.000, 0, 0.090), true],
-		["yellow edge and end", 1, Vector3(0.100, 0, 0.080), true],
-		["yellow past x edge", 1, Vector3(0.130, 0, 0.000), false],
-	]
-	for entry in cases:
-		run.reset(1)
-		var i: int = entry[1]
-		var offset: Vector3 = entry[2]
-		var target: Vector3 = Office.DESTINATIONS[i]
-		var rest_y: float = 0.809 if i == 0 else 0.811
-		var prop: RigidBody3D = office.props[i]
-		prop.freeze = true
-		prop.position = Vector3(target.x + offset.x, rest_y + offset.y, target.z + offset.z)
-		prop.linear_velocity = Vector3.ZERO
-		for tick in 30:
-			run.tick(1.0 / 60.0)
-		_check(run.complete[i] == entry[3], "goal " + entry[0],
-			"accepted=%s expected=%s" % [run.complete[i], entry[3]])
-	# The picture has to be drawn from the same rectangle the check uses.
-	var visual = Office.new()
-	root.add_child(visual)
-	visual.build(true)
-	var drawn := [false, false]
-	for child in visual.get_children():
-		if child is MeshInstance3D and child.mesh is BoxMesh:
-			for i in 2:
-				var marker: Vector3 = Office.GOAL_MARKERS[i]
-				if (child.mesh as BoxMesh).size.is_equal_approx(marker) \
-						and child.position.is_equal_approx(Office.DESTINATIONS[i] - Vector3.UP * 0.014):
-					drawn[i] = true
-	_check(drawn[0] and drawn[1], "marker meshes are drawn from GOAL_MARKERS", str(drawn))
-	office.queue_free()
-	visual.queue_free()
-	await process_frame
+func _puzzle_rules() -> void:
+	var run := Run.new()
+	var active := [true, false]
+	var bodies := [Office.START, Office.START]
+	_check(run.interact(0, Office.START, false) == Run.Action.NONE, "fixtures require proximity")
+	_check(run.interact(0, Vector3(-0.71, 0.22, 0.0), false) == Run.Action.DRAWER, "drawer extends at its handle")
+	_check(run.interact(0, Office.BOARD_HANDLE, false) == Run.Action.NONE, "board is unavailable before the checkpoint")
+	bodies[0] = Office.CHECKPOINT + Vector3.UP * 0.06
+	run.tick(0.016, bodies, active, [false, true])
+	_check(not run.progress.checkpoint, "flying over the desk cannot unlock the team checkpoint")
+	bodies[0] = Office.CHECKPOINT
+	run.tick(0.016, bodies, active, [true, true])
+	_check(run.progress.checkpoint, "entering the desk unlocks the shared checkpoint")
+	var solo := Run.new()
+	solo.progress.checkpoint = true
+	_check(solo.interact(0, Office.BOARD_NOTCH, false) == Run.Action.NONE, "notch requires the board to be turned")
+	solo.interact(0, Office.BOARD_HANDLE, false)
+	_check(solo.interact(0, Office.BOARD_HANDLE, false) == Run.Action.NONE, "turn lever cannot also secure the board")
+	_check(solo.interact(0, Office.BOARD_NOTCH, false) == Run.Action.FIX_BOARD, "solo can secure the board at the notch")
+	run.interact(0, Office.CLIP, false)
+	run.interact(0, Office.BOARD_HANDLE, false)
+	_check(run.progress.fixed and run.progress.clip == Run.CLIP_USED, "clip can turn and fasten the board in one action")
+	_check(run.progress.chase == Run.Chase.DORMANT, "fixing the board is quiet")
+
+	run.interact(0, Office.TRAY_HANDLE, false)
+	run.tick(5.1, bodies, active, [true, true])
+	_check(run.progress.chase == Run.Chase.ARMED, "waiting before crossing does not spend the chase")
+	bodies[0] = Vector3(0.55, Office.tray_height(0.55), Office.LOUD_Z)
+	run.tick(0.016, bodies, active, [false, true])
+	_check(run.progress.chase == Run.Chase.ARMED, "a player in the air has not stepped onto the tray")
+	run.tick(0.016, bodies, active, [true, true])
+	_check(run.progress.chase == Run.Chase.WARNING, "first grounded crossing starts a warning")
+	run.tick(Run.WARNING_SECONDS, bodies, active, [true, true])
+	_check(run.progress.chase == Run.Chase.PURSUING, "pursuit starts after the warning")
+	# With a second worker still jumping on the noisy path, retreating alone cannot cancel pursuit.
+	active[1] = true
+	bodies[1] = Vector3(1.0, 0.68, Office.LOUD_Z)
+	bodies[0] = Vector3(Office.CHASE_START + 0.24, 0.44, Office.QUIET_Z)
+	_check(not run.tick(0.24 / Run.CLEANER_SPEED, bodies, active, [true, false]), "the cleaner does not catch players on the quiet route")
+	_check(run.progress.chase == Run.Chase.PURSUING, "teammate jumping on the metal path keeps pursuit active")
+	bodies[0] = Vector3(0.33, 0.43, Office.LOUD_Z)
+	_check(not run.tick(0.016, bodies, active, [true, false]), "waiting on the desk lip is safe during a partner's chase")
+	bodies[0] = Vector3(0.39, Office.tray_height(0.39), Office.LOUD_Z)
+	_check(run.tick(0.016, bodies, active, [true, true]), "the cleaner catches a player in the noisy lane")
+	_check(run.progress.retries == 1 and run.progress.drawer and run.progress.checkpoint, "capture retains the drawer and checkpoint")
+	_check(not run.progress.fixed and not run.progress.tray and run.progress.clip == Run.CLIP_AVAILABLE, "both routes and the clip are available again")
+
+	active[1] = false
+	bodies[0] = Office.STOP_BUTTON
+	_check(Run.all_on_shelf(bodies, active, [true, true]), "solo arrival is enough")
+	active[1] = true
+	_check(not Run.all_on_shelf(bodies, active, [true, true]), "co-op needs the second player")
+	_check(run.interact(0, Office.STOP_BUTTON, false) == Run.Action.WAIT_TEAM, "an early button press waits")
+	bodies[1] = Vector3(1.98, 0.87, Office.LOUD_Z)
+	_check(Run.all_on_shelf(bodies, active, [true, true]), "both players standing on the shelf can finish")
+	_check(not Run.all_on_shelf(bodies, active, [true, false]), "jumping over the shelf edge does not count as standing there")
+	_check(run.interact(0, Office.STOP_BUTTON, true) == Run.Action.STOP, "button completes the expedition")
 
 func _platform(world: Node3D) -> void:
 	var body = StaticBody3D.new()
