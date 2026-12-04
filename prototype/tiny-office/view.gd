@@ -1,34 +1,59 @@
 extends CanvasLayer
 
+## Everything the player sees and touches on the client: menus on a clipboard, the HUD as a
+## sticky note and tape, in-world markers, and the cameras. None of it runs on the server.
+
 const ConnectHistory = preload("res://connect_history.gd")
-const INK = Color("#213532")
-const PAPER = Color("#f1e9d7")
-const ACCENT = Color("#22665d")
-const MUTED = Color("#4c6159")
-const DARK_GLASS = Color(0.084, 0.151, 0.14, 0.93)
-const LIGHT_TEXT = Color("#faf4df")
+const UiKit = preload("res://ui_kit.gd")
+const Settings = preload("res://settings.gd")
 const Audio = preload("res://audio.gd")
 const Run = preload("res://run.gd")
+const Runner = preload("res://runner.gd")
+const INK = UiKit.INK
+const PAPER = UiKit.PAPER
+const ACCENT = UiKit.GREEN_INK
+const MUTED = Color("#5d6670")
+const LIGHT_TEXT = Color("#fff8e6")
+const VIGNETTE_SHADER := """
+shader_type canvas_item;
+uniform float intensity = 0.0;
+uniform vec4 tint : source_color = vec4(0.85, 0.08, 0.05, 1.0);
+void fragment() {
+	vec2 p = UV * 2.0 - 1.0;
+	float edge = smoothstep(0.45, 1.25, length(p * vec2(0.9, 1.1)));
+	COLOR = vec4(tint.rgb, edge * intensity);
+}
+"""
 
 var session: Node3D
 var camera: Camera3D
 var camera_anchor = Vector3.ZERO
+var settings
 var root: Control
 var overlay: Control
+var logo: Control
 var sheet: PanelContainer
 var form: VBoxContainer
+var stamp_mark
 var hud: Control
 var hud_card: PanelContainer
 var stage_label: Label
-var clock_label: Label
 var objective: Label
 var coworker_label: Label
 var current_help: Label
+var checklist
+var punch_clock
+var hazard
+var vignette: ColorRect
+var slip
+var key_prompt
+var key_strip
+var pointer
+var guidance: PanelContainer
 var replay_status: Label
 var replay_button: Button
-var feedback: Label
-var toast: Label
-var toast_left := 0.0
+var paste_hint: Label
+var release_button: Button
 var audio
 var address = "127.0.0.1"
 var port = "30820"
@@ -36,15 +61,38 @@ var room = ""
 var screen = ""
 var history
 var key_visible := false
-var paste_hint: Label
-var release_button: Button
+
+var _sheet_slide := 1.0
+var _menu_time := 0.0
+var _shake := 0.0
+var _keys_left := 0.0
+var _vignette_target := 0.0
+var _last_chase := -1
+var _settings_back := ""
+var _wait_dots: Label
+var _seat_labels: Array = []
+var _previews: Array = []
+var _preview_mode := ""
+var _preview_jump := 0.0
+var _nametag: Label3D
+var _marker: Node3D
+var _goal: Node3D
+var _marker_time := 0.0
+var _blend_from := Transform3D()
+var _blend_t := 1.0
+var _blend_len := 1.0
+var _pop_word: Label
+var _wipe: ColorRect
 
 func configure(owner_node: Node3D) -> void:
 	session = owner_node
+	settings = Settings.new()
+	settings.load_saved()
+	settings.apply_system()
 	camera = Camera3D.new()
 	camera.near = 0.012
 	camera.far = 30
-	camera.fov = 74
+	camera.fov = settings.fov
 	session.add_child(camera)
 	camera.position = Vector3(-1.25, 1.72, 1.65)
 	camera.look_at(Vector3(0, 0.80, 0))
@@ -54,24 +102,43 @@ func configure(owner_node: Node3D) -> void:
 	root.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	root.theme = _theme()
 	_build_hud()
+	_build_world_markers()
 	audio = Audio.new()
 	session.add_child(audio)
 	overlay = Control.new()
 	root.add_child(overlay)
 	overlay.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	var backdrop = ColorRect.new()
-	backdrop.color = Color(0.09, 0.15, 0.14, 0.26)
+	backdrop.color = Color(0.05, 0.06, 0.07, 0.22)
+	backdrop.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	overlay.add_child(backdrop)
 	backdrop.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	sheet = PanelContainer.new()
+	logo = UiKit.LogoTape.new()
+	overlay.add_child(logo)
+	logo.position = Vector2(46, 40)
+	logo.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var byline := _label(logo, "책상에서 선반까지, 동료와 함께하는 작은 탐험", 26, LIGHT_TEXT)
+	byline.position = Vector2(40, 206)
+	byline.add_theme_constant_override("outline_size", 8)
+	byline.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.55))
+	byline.rotation = -0.02
+	sheet = UiKit.Clipboard.new()
 	overlay.add_child(sheet)
-	sheet.offset_left = 76
-	sheet.offset_top = 73
-	sheet.offset_right = 520
-	sheet.add_theme_stylebox_override("panel", _box(PAPER, 21))
+	sheet.anchor_left = 1.0
+	sheet.anchor_right = 1.0
+	sheet.custom_minimum_size.x = 500
 	form = VBoxContainer.new()
-	form.add_theme_constant_override("separation", 11)
+	form.add_theme_constant_override("separation", 10)
 	sheet.add_child(form)
+	stamp_mark = UiKit.StampMark.new()
+	stamp_mark.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	stamp_mark.size = Vector2(200, 200)
+	stamp_mark.scale = Vector2(0.8, 0.8)
+	stamp_mark.visible = false
+	stamp_mark.on_land = func() -> void:
+		play_sound("stamp")
+		_shake = maxf(_shake, 0.35)
+	overlay.add_child(stamp_mark)
 	history = session.get("client_history")
 	var last: Dictionary = history.latest() if history != null else {}
 	if session.uses_public_server():
@@ -85,62 +152,95 @@ func configure(owner_node: Node3D) -> void:
 		room = str(last["key"])
 	show_connect("")
 
-func _theme() -> Theme:
-	var result = Theme.new()
-	result.default_font_size = 16
-	if ResourceLoader.exists("res://generated/NotoSansKR.ttf"):
-		result.default_font = load("res://generated/NotoSansKR.ttf")
+func _font(names: Array) -> Font:
+	for path in names:
+		if ResourceLoader.exists(path):
+			return load(path)
 	var fallback = SystemFont.new()
 	fallback.font_names = PackedStringArray(["Noto Sans CJK KR", "Malgun Gothic", "Noto Sans KR", "sans-serif"])
-	if result.default_font == null:
-		result.default_font = fallback
+	return fallback
+
+func _theme() -> Theme:
+	var result = Theme.new()
+	result.default_font_size = 18
+	result.default_font = _font(["res://assets/fonts/NotoSansKR.ttf", "res://generated/NotoSansKR.ttf"])
+	var display := _font(["res://assets/fonts/BlackHanSans-Regular.ttf"])
+	var hand := _font(["res://assets/fonts/Gaegu-Bold.ttf"])
+	result.set_font("font", "Display", display)
+	result.set_font("font", "Hand", hand)
 	result.set_color("font_color", "Label", INK)
-	result.set_color("font_color", "Button", LIGHT_TEXT)
-	result.set_color("font_hover_color", "Button", Color.WHITE)
-	result.set_color("font_pressed_color", "Button", LIGHT_TEXT)
-	result.set_stylebox("normal", "Button", _box(ACCENT, 11, 8))
-	result.set_stylebox("hover", "Button", _box(ACCENT.lightened(0.12), 11, 8))
-	result.set_stylebox("pressed", "Button", _box(ACCENT.darkened(0.18), 11, 8))
-	result.set_color("font_color", "LineEdit", INK)
-	result.set_color("caret_color", "LineEdit", ACCENT)
-	result.set_color("font_placeholder_color", "LineEdit", MUTED)
-	result.set_stylebox("normal", "LineEdit", _box(Color("#e4dfcc"), 9, 7))
+	result.set_font("font", "LineEdit", hand)
+	result.set_font_size("font_size", "LineEdit", 28)
+	result.set_color("font_color", "LineEdit", UiKit.PEN)
+	result.set_color("caret_color", "LineEdit", UiKit.RED_INK)
+	result.set_color("font_placeholder_color", "LineEdit", Color(UiKit.PEN, 0.4))
+	result.set_color("selection_color", "LineEdit", Color(UiKit.NOTE, 0.8))
+	result.set_stylebox("normal", "LineEdit", _blank_line(Color(INK, 0.55), 2))
+	result.set_stylebox("focus", "LineEdit", _blank_line(UiKit.PEN, 3))
+	result.set_stylebox("read_only", "LineEdit", _blank_line(Color(INK, 0.3), 2))
 	return result
 
-func _box(color: Color, pad: float, radius: int = 12) -> StyleBoxFlat:
-	var style = StyleBoxFlat.new()
-	style.bg_color = color
-	style.set_corner_radius_all(radius)
-	style.content_margin_left = pad
-	style.content_margin_right = pad
-	style.content_margin_top = pad * 0.68
-	style.content_margin_bottom = pad * 0.68
+## A form blank: nothing but the line you write on.
+func _blank_line(color: Color, width: int) -> StyleBoxFlat:
+	var style := StyleBoxFlat.new()
+	style.bg_color = Color(1, 1, 1, 0.0)
+	style.border_width_bottom = width
+	style.border_color = color
+	style.content_margin_left = 6
+	style.content_margin_right = 6
+	style.content_margin_top = 2
+	style.content_margin_bottom = 4
 	return style
 
-func _label(parent: Control, value: String, size: int, color: Color = INK) -> Label:
+func _label(parent: Control, value: String, size: int, color: Color = INK, kind := "Hand") -> Label:
 	var label = Label.new()
 	label.text = value
+	label.add_theme_font_override("font", root.theme.get_font("font", kind))
 	label.add_theme_font_size_override("font_size", size)
 	label.add_theme_color_override("font_color", color)
+	if parent is VBoxContainer:
+		label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	parent.add_child(label)
 	return label
 
-func _button(parent: Control, text: String, action: Callable) -> Button:
-	var button = Button.new()
+func _title(parent: Control, value: String) -> Label:
+	return _label(parent, value, 44, INK, "Display")
+
+func _wire_sounds(button: BaseButton) -> void:
+	button.mouse_entered.connect(func() -> void:
+		if not button.disabled:
+			play_sound("hover")
+	)
+	button.pressed.connect(func() -> void: play_sound("click"))
+
+func _button(parent: Control, text: String, action: Callable, solid := true, ink := UiKit.GREEN_INK) -> Button:
+	var button = UiKit.Stamp.new()
 	button.text = text
-	button.custom_minimum_size.y = 42
+	button.solid = solid
+	button.ink = ink
 	parent.add_child(button)
 	button.pressed.connect(action)
+	_wire_sounds(button)
 	return button
+
+func _link(parent: Control, text: String, action: Callable, ink := UiKit.PEN) -> Button:
+	var link = UiKit.PenLink.new()
+	link.text = text
+	link.ink = ink
+	parent.add_child(link)
+	link.pressed.connect(action)
+	_wire_sounds(link)
+	return link
 
 func _field(parent: Control, caption: String, value: String, limit: int) -> LineEdit:
 	var stack = VBoxContainer.new()
+	stack.add_theme_constant_override("separation", 0)
 	parent.add_child(stack)
-	_label(stack, caption, 14, MUTED)
+	_label(stack, caption, 20, MUTED)
 	var edit = LineEdit.new()
 	edit.text = value
 	edit.max_length = limit
-	edit.custom_minimum_size.y = 38
+	edit.custom_minimum_size.y = 42
 	stack.add_child(edit)
 	return edit
 
@@ -149,43 +249,53 @@ func _clear_form() -> void:
 		form.remove_child(child)
 		child.queue_free()
 	overlay.show()
+	stamp_mark.visible = false
+	logo.visible = screen in ["connect", "wait", "update", "settings"] and _preview_mode != "lobby"
+	_seat_labels.clear()
+	_wait_dots = null
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+	# The clipboard slides in from the right with a little swing.
+	_sheet_slide = 1.0
+	var tween := create_tween()
+	tween.tween_property(self, "_sheet_slide", 0.0, 0.42).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+	play_sound("paper")
 
 func show_connect(message: String) -> void:
+	apply_quality()
 	screen = "connect"
+	_show_previews("")
 	_clear_form()
 	hud.hide()
 	key_visible = false
-	_label(form, "SMALL BUSINESS", 39)
-	_label(form, "책상에서 선반까지 함께 탐험하세요.", 17, MUTED)
+	_title(form, "출입 신청서")
+	_label(form, "빈칸을 채우고 도장을 찍으면 입장합니다.", 22, MUTED)
 	var recent_box = VBoxContainer.new()
 	recent_box.name = "RecentBox"
-	recent_box.add_theme_constant_override("separation", 4)
+	recent_box.add_theme_constant_override("separation", 0)
 	form.add_child(recent_box)
 	var row = HBoxContainer.new()
+	row.add_theme_constant_override("separation", 14)
 	form.add_child(row)
 	var host_input = _field(row, "서버 주소", address, 253)
 	host_input.name = "AddressField"
 	host_input.get_parent().size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	var port_input = _field(row, "UDP 포트", port, 5)
 	port_input.name = "PortField"
-	port_input.custom_minimum_size.x = 88
+	port_input.custom_minimum_size.x = 96
 	var fixed: bool = session.uses_public_server()
 	row.visible = not fixed
 	var update_port = func(): port_input.get_parent().visible = not ConnectHistory.is_websocket(host_input.text.strip_edges())
 	host_input.text_changed.connect(func(_value): update_port.call())
 	var key_stack = VBoxContainer.new()
+	key_stack.add_theme_constant_override("separation", 0)
 	form.add_child(key_stack)
 	var key_caption = HBoxContainer.new()
 	key_stack.add_child(key_caption)
-	_label(key_caption, "방 키", 14, MUTED).size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	var reveal = CheckButton.new()
+	_label(key_caption, "방 키", 20, MUTED).size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var reveal = UiKit.PenCheck.new()
 	reveal.name = "KeyReveal"
-	reveal.text = "표시"
+	reveal.text = "보기"
 	reveal.focus_mode = Control.FOCUS_NONE
-	reveal.add_theme_font_size_override("font_size", 13)
-	reveal.add_theme_color_override("font_color", MUTED)
-	reveal.add_theme_color_override("font_pressed_color", ACCENT)
 	key_caption.add_child(reveal)
 	var key_input = LineEdit.new()
 	key_input.name = "KeyField"
@@ -194,15 +304,18 @@ func show_connect(message: String) -> void:
 	# "tiny-office.example.com:30820 " plus a 36-character key is already 66 characters.
 	key_input.max_length = 384
 	key_input.secret = true
-	key_input.custom_minimum_size.y = 38
+	key_input.secret_character = "*"
+	key_input.custom_minimum_size.y = 42
+	key_input.placeholder_text = "받은 방 키나 접속 줄을 붙여 넣으세요"
 	key_stack.add_child(key_input)
 	reveal.toggled.connect(func(pressed: bool) -> void:
 		key_visible = pressed
 		key_input.secret = not pressed
+		play_sound("check")
 	)
-	paste_hint = _label(form, "", 13, ACCENT)
+	paste_hint = _label(form, "", 22, ACCENT)
 	if not message.is_empty():
-		_label(form, message, 14, Color("#a94d30")).autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		_label(form, message, 22, UiKit.RED_INK).autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	var join = func():
 		if fixed:
 			room = key_input.text.strip_edges()
@@ -214,19 +327,24 @@ func show_connect(message: String) -> void:
 		room = str(values["key"])
 		session.connect_room(address, int(port) if port.is_valid_int() else 0, room)
 	var actions = HBoxContainer.new()
+	actions.add_theme_constant_override("separation", 14)
 	form.add_child(actions)
-	var enter = _button(actions, "방 입장", join)
+	var enter = _button(actions, "입장", join)
 	enter.name = "JoinButton"
 	enter.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	var paste = _button(actions, "한 줄 붙여넣기", func(): _use_pasted(DisplayServer.clipboard_get(), host_input, port_input, key_input))
+	var paste = _button(actions, "한 줄 붙여넣기", func(): _use_pasted(DisplayServer.clipboard_get(), host_input, port_input, key_input), false, UiKit.PEN)
 	paste.name = "PasteButton"
-	paste.custom_minimum_size.x = 132
+	paste.font_size = 21
+	paste.custom_minimum_size.x = 190
 	paste.visible = not fixed
 	if not fixed:
 		_render_recent(recent_box, host_input, port_input, key_input)
 		update_port.call()
-	release_button = _button(form, "", session.show_release_update)
+	release_button = _button(form, "", session.show_release_update, false, UiKit.ORANGE.darkened(0.2))
 	set_release_offer(str(session.release_offer.get("version", "")))
+	var footer = HBoxContainer.new()
+	form.add_child(footer)
+	_link(footer, "설정", func(): show_settings("connect"))
 	key_input.text_submitted.connect(func(_value): join.call())
 	if fixed:
 		key_input.grab_focus()
@@ -277,28 +395,20 @@ func _render_recent(box: VBoxContainer, host_input: LineEdit, port_input: LineEd
 		return
 	var head = HBoxContainer.new()
 	box.add_child(head)
-	_label(head, "최근 접속", 14, MUTED).size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	var forget = Button.new()
-	forget.name = "ForgetHistory"
-	forget.text = "기록 지우기"
-	forget.focus_mode = Control.FOCUS_NONE
-	forget.add_theme_font_size_override("font_size", 13)
-	head.add_child(forget)
-	forget.pressed.connect(func() -> void:
+	_label(head, "최근 출입 기록", 20, MUTED).size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var forget = _link(head, "기록 지우기", func() -> void:
 		if history != null:
 			history.clear()
 		show_connect("")
-	)
+	, UiKit.RED_INK)
+	forget.name = "ForgetHistory"
+	forget.font_size = 20
+	forget.focus_mode = Control.FOCUS_NONE
 	var index := 0
 	for entry in saved:
-		var pick = Button.new()
+		var pick = _link(box, "→ " + _recent_text(entry), _use_entry.bind(entry, host_input, port_input, key_input))
 		pick.name = "Recent%d" % index
-		pick.text = _recent_text(entry)
-		pick.alignment = HORIZONTAL_ALIGNMENT_LEFT
 		pick.focus_mode = Control.FOCUS_NONE
-		pick.add_theme_font_size_override("font_size", 14)
-		box.add_child(pick)
-		pick.pressed.connect(_use_entry.bind(entry, host_input, port_input, key_input))
 		index += 1
 
 func _recent_text(entry: Dictionary) -> String:
@@ -318,67 +428,101 @@ func _use_entry(entry: Dictionary, host_input: LineEdit, port_input: LineEdit, k
 
 func show_wait(message: String) -> void:
 	screen = "wait"
+	_show_previews("")
 	_clear_form()
 	hud.hide()
-	_label(form, "서버에 연결 중", 33)
-	_label(form, message, 16, MUTED).autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_button(form, "연결 취소", session.leave_room)
+	_title(form, "서버에 연결 중")
+	_wait_dots = _label(form, "", 34, UiKit.RED_INK, "Display")
+	_label(form, message, 24, MUTED).autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_button(form, "연결 취소", session.leave_room, false, UiKit.RED_INK)
 
 func show_update(version: String, filename: String, required: bool, downloading: bool, directory: String, message := "", github_release := false) -> void:
 	screen = "update"
+	_show_previews("")
 	_clear_form()
 	hud.hide()
-	_label(form, "업데이트 %s" % version, 33)
-	_label(form, filename, 16, MUTED)
+	_title(form, "업데이트 %s" % version)
+	_label(form, filename, 22, MUTED)
 	if not message.is_empty():
-		_label(form, message, 16, MUTED).autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		_label(form, message, 22, UiKit.RED_INK).autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	if downloading:
-		_label(form, "서버에서 다운로드 중입니다.", 16, MUTED)
+		_label(form, "서버에서 다운로드 중입니다.", 24, MUTED)
+		_wait_dots = _label(form, "", 34, UiKit.RED_INK, "Display")
 	elif directory.is_empty():
 		var detail := "이 방에 참가하려면 업데이트가 필요합니다." if required else "이 방에서 새 버전을 받을 수 있습니다."
 		if github_release:
 			detail = "GitHub에서 새 버전을 받을 수 있습니다."
-		_label(form, detail, 16, MUTED)
+		_label(form, detail, 24, MUTED)
 		_button(form, "업데이트 받기", session.download_update)
 	else:
-		_label(form, "검증한 설치 파일을 저장했습니다.", 16, MUTED)
+		_label(form, "검증한 설치 파일을 저장했습니다.", 24, MUTED)
 		_button(form, "다운로드 폴더 열기", func(): OS.shell_open(ProjectSettings.globalize_path(directory)))
 	if not required and not downloading and not github_release:
-		_button(form, "현재 버전으로 참가", session.skip_update)
-	_button(form, "돌아가기", session.dismiss_update)
+		_button(form, "현재 버전으로 참가", session.skip_update, false)
+	_link(form, "돌아가기", session.dismiss_update)
 
 func show_lobby(participants: int) -> void:
+	var joined: bool = screen == "lobby" and participants == 2 and _previews.size() < 2
 	screen = "lobby"
+	_show_previews("lobby", participants)
 	_clear_form()
 	hud.hide()
-	_label(form, "탐험 대기실", 36)
-	_label(form, "참가자 %d/2" % participants, 17, MUTED)
-	_label(form, "혼자 시작하거나 동료를 기다릴 수 있습니다.", 16, MUTED)
-	_button(form, "탐험 시작", func(): session.request_expedition.rpc_id(1, session.expedition_id))
-	_button(form, "방 나가기", session.leave_room)
+	_title(form, "탐험 대기실")
+	_label(form, "참가자 %d/2" % participants, 26, MUTED)
+	for seat in 2:
+		var row = HBoxContainer.new()
+		row.add_theme_constant_override("separation", 12)
+		form.add_child(row)
+		var dot = _label(row, "●", 26, UiKit.TEAL if seat == 0 else UiKit.ORANGE, "Display")
+		dot.custom_minimum_size.x = 26
+		var filled := seat < participants
+		var text := "%dP · %s" % [seat + 1, "출근 완료" if filled else "빈자리"]
+		_seat_labels.append(_label(row, text, 28, INK if filled else Color(INK, 0.45)))
+	_label(form, "혼자 시작하거나 동료를 기다릴 수 있습니다.", 22, MUTED)
+	var start = _button(form, "탐험 시작", func(): session.request_expedition.rpc_id(1, session.expedition_id))
+	start.font_size = 30
+	start.custom_minimum_size.y = 68
+	_link(form, "방 나가기", session.leave_room, UiKit.RED_INK)
+	if joined:
+		play_sound("join")
 
 func show_result(seconds: int, retries: int) -> void:
 	screen = "result"
+	_show_previews("result", 2)
 	_clear_form()
 	hud.hide()
-	_label(form, "비상 정지 완료", 39)
-	_label(form, "탐험 시간 %s · 청소기에 붙잡힌 횟수 %d" % [_time(seconds), retries], 17, MUTED)
+	var best: bool = settings.record(seconds)
+	_title(form, "비상 정지 완료")
+	_label(form, "업무 보고서", 22, MUTED)
+	_label(form, "탐험 시간 %s · 청소기에 붙잡힌 횟수 %d" % [_time(seconds), retries], 28, UiKit.PEN)
+	if best:
+		_label(form, "새 최고 기록!", 30, UiKit.RED_INK, "Display")
+	elif settings.best_seconds > 0:
+		_label(form, "최고 기록 %s" % _time(settings.best_seconds), 24, MUTED)
 	play_sound("finish")
-	replay_status = _label(form, "", 17, MUTED)
+	replay_status = _label(form, "", 24, MUTED)
 	replay_button = _button(form, "다시 탐험하기", func(): session.request_expedition.rpc_id(1, session.expedition_id))
-	_button(form, "방 나가기", session.leave_room)
+	_link(form, "방 나가기", session.leave_room, UiKit.RED_INK)
+	stamp_mark.visible = true
+	stamp_mark.slam()
 
 func update_replay(ready: int, participants: int, own_ready: bool) -> void:
 	replay_status.visible = participants > 1
 	replay_status.text = "다시 탐험 %d/%d" % [ready, participants]
 	replay_button.disabled = own_ready
 	replay_button.text = "동료 기다리는 중" if own_ready else "다시 탐험하기"
+	replay_button.queue_redraw()
 
 func show_play() -> void:
-	if screen != "play" and screen != "pause" and toast != null:
-		toast.hide()
-		toast_left = 0.0
+	if screen != "play" and screen != "pause" and screen != "settings":
+		slip.visible = false
+		_keys_left = 22.0
+		_last_chase = -1
+		apply_quality()
+		_start_blend(0.9)
+		_pop("출근!")
 	screen = "play"
+	_show_previews("")
 	overlay.hide()
 	hud.show()
 	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
@@ -390,90 +534,543 @@ func show_pause(pause: bool) -> void:
 	screen = "pause"
 	_clear_form()
 	hud.hide()
-	_label(form, "조작 일시 중지", 33)
-	_label(form, "탐험은 계속 진행됩니다.", 16, MUTED)
+	_title(form, "잠깐 멈춤")
+	_label(form, "탐험은 계속 진행됩니다.", 24, MUTED)
 	_button(form, "돌아가기", func(): session.suppress_input = false; show_play())
-	_button(form, "방 나가기", session.leave_room)
+	_button(form, "설정", func(): show_settings("pause"), false, UiKit.PEN)
+	_link(form, "방 나가기", session.leave_room, UiKit.RED_INK)
+
+func show_settings(back: String) -> void:
+	_settings_back = back
+	screen = "settings" if back == "connect" else "pause"
+	_clear_form()
+	hud.hide()
+	_title(form, "환경 설정")
+	_slider_row("마우스 감도", 0.3, 2.5, 0.05, settings.sensitivity, func(value): settings.sensitivity = value, func(value): return "%.2f배" % value)
+	_slider_row("시야각", 60.0, 95.0, 1.0, settings.fov, func(value):
+		settings.fov = value
+		camera.fov = value
+	, func(value): return "%d°" % int(value))
+	_slider_row("음량", 0.0, 1.0, 0.05, settings.volume, func(value):
+		settings.volume = value
+		settings.apply_system()
+	, func(value): return "%d%%" % int(round(value * 100.0)))
+	var checks = HBoxContainer.new()
+	checks.add_theme_constant_override("separation", 30)
+	form.add_child(checks)
+	var invert = UiKit.PenCheck.new()
+	invert.text = "상하 반전"
+	invert.custom_minimum_size.x = 150
+	invert.button_pressed = settings.invert_y
+	checks.add_child(invert)
+	invert.toggled.connect(func(on: bool) -> void:
+		settings.invert_y = on
+		play_sound("check")
+	)
+	var full = UiKit.PenCheck.new()
+	full.text = "전체 화면"
+	full.custom_minimum_size.x = 150
+	full.button_pressed = settings.fullscreen
+	checks.add_child(full)
+	full.toggled.connect(func(on: bool) -> void:
+		settings.fullscreen = on
+		settings.apply_system()
+		play_sound("check")
+	)
+	var grade = HBoxContainer.new()
+	grade.add_theme_constant_override("separation", 12)
+	form.add_child(grade)
+	_label(grade, "그래픽", 24, INK).size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var stamps: Array = []
+	for level in 3:
+		var stamp = _button(grade, ["낮음", "보통", "높음"][level], func() -> void:
+			settings.quality = level
+			apply_quality()
+			for i in stamps.size():
+				stamps[i].solid = i == level
+				stamps[i].queue_redraw()
+		, level == settings.quality, UiKit.PEN)
+		stamp.name = "Quality%d" % level
+		stamp.font_size = 22
+		stamp.custom_minimum_size = Vector2(96, 48)
+		stamps.append(stamp)
+	_button(form, "저장하고 돌아가기", func() -> void:
+		settings.save()
+		if _settings_back == "pause":
+			show_pause(true)
+		else:
+			show_connect("")
+	)
+
+func _slider_row(caption: String, low: float, high: float, step: float, value: float, apply: Callable, describe: Callable) -> void:
+	var head = HBoxContainer.new()
+	form.add_child(head)
+	_label(head, caption, 24, INK).size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var readout = _label(head, describe.call(value), 24, UiKit.PEN)
+	var slider = UiKit.RulerSlider.new()
+	slider.min_value = low
+	slider.max_value = high
+	slider.step = step
+	slider.value = value
+	form.add_child(slider)
+	slider.value_changed.connect(func(next: float) -> void:
+		apply.call(next)
+		readout.text = describe.call(next)
+	)
+	slider.drag_ended.connect(func(_changed: bool) -> void: play_sound("click"))
+
+## Applies the graphics quality to the office lights and the viewport. The compatibility
+## renderer has none of these effects, so it is left alone there.
+func apply_quality() -> void:
+	if session == null or session.office == null or not session.office.is_inside_tree():
+		return
+	if RenderingServer.get_current_rendering_method() == "gl_compatibility":
+		return
+	var level: int = settings.quality
+	var viewport := get_viewport()
+	viewport.msaa_3d = Viewport.MSAA_2X if level == 2 else Viewport.MSAA_DISABLED
+	viewport.scaling_3d_scale = 0.75 if level == 0 else 1.0
+	RenderingServer.directional_shadow_atlas_set_size([1024, 2048, 4096][level], true)
+	RenderingServer.directional_soft_shadow_filter_set_quality([RenderingServer.SHADOW_QUALITY_SOFT_VERY_LOW, RenderingServer.SHADOW_QUALITY_SOFT_LOW, RenderingServer.SHADOW_QUALITY_SOFT_HIGH][level])
+	for node in session.office.find_children("*", "WorldEnvironment", true, false):
+		var environment: Environment = node.environment
+		if environment == null:
+			continue
+		environment.sdfgi_enabled = level == 2
+		environment.ssil_enabled = level == 2
+		environment.ssao_enabled = level >= 1
+		environment.glow_enabled = level >= 1
+		# Without bounced light from SDFGI the room needs more flat ambient light.
+		environment.ambient_light_energy = [0.75, 0.6, 0.35][level]
 
 ## Short notification over the play area.
 func notify(text: String) -> void:
-	if toast == null:
+	if slip == null:
 		return
-	toast.text = text
-	toast.show()
-	toast_left = 2.6
+	slip.pop(text)
+	play_sound("tape")
+	if text.contains("붙잡혔") or text.contains("떨어졌"):
+		_shake = maxf(_shake, 0.5)
+		_flash_wipe()
+		_start_blend(0.5)
 
 func play_sound(cue: String) -> void:
 	if audio != null:
 		audio.play(cue)
 
 func tick(delta: float) -> void:
-	if toast_left > 0.0:
-		toast_left -= delta
-		if toast_left <= 0.0 and toast != null:
-			toast.hide()
+	_menu_time += delta
+	_shake = maxf(0.0, _shake - delta * 1.8)
+	_marker_time += delta
+	if sheet != null:
+		var eased := _sheet_slide
+		sheet.offset_left = -sheet.custom_minimum_size.x - 64 + eased * 720.0
+		sheet.offset_right = -64 + eased * 720.0
+		sheet.offset_top = 36
+		sheet.rotation = deg_to_rad(-1.2) + eased * 0.12
+		stamp_mark.position = sheet.position + Vector2(sheet.size.x - 190, 26)
+	if _wait_dots != null and is_instance_valid(_wait_dots):
+		_wait_dots.text = "●".repeat(1 + int(_menu_time * 3.0) % 3)
+	if vignette != null:
+		var pulse := 0.75 + 0.25 * sin(_menu_time * 7.0) if _vignette_target > 0.4 else 1.0
+		var material: ShaderMaterial = vignette.material
+		var now: float = material.get_shader_parameter("intensity")
+		material.set_shader_parameter("intensity", lerpf(now, _vignette_target * pulse, minf(1.0, delta * 6.0)))
+	if screen == "play" or screen == "pause":
+		_keys_left = maxf(0.0, _keys_left - delta)
+		var show_keys := _keys_left > 0.0 or Input.is_key_pressed(KEY_TAB)
+		key_strip.modulate.a = move_toward(key_strip.modulate.a, 1.0 if show_keys else 0.0, delta * 4.0)
+		_update_world_markers(delta)
+		return
+	_hide_world_markers()
+	_update_previews(delta)
+	_menu_camera(delta)
+
+func _menu_camera(delta: float) -> void:
+	if camera == null or not camera.is_inside_tree():
+		return
+	var at: Vector3
+	var look: Vector3
+	match _preview_mode:
+		"lobby":
+			var sway := sin(_menu_time * 0.4) * 0.05
+			at = Vector3(-1.30 + sway, 0.12, 0.30)
+			look = Vector3(-1.75, 0.05, -0.45)
+		"result":
+			var sway := sin(_menu_time * 0.4) * 0.05
+			at = Vector3(2.24 + sway, 1.0, 0.36)
+			look = Vector3(2.02, 0.93, -0.5)
+		_:
+			var t := _menu_time * 0.06
+			at = Vector3(0.3 + cos(t) * 2.3, 1.25 + sin(t * 0.7) * 0.12, 0.2 + sin(t) * 1.75)
+			look = Vector3(0.45, 0.42, 0.0)
+	camera.global_transform = _blended(Transform3D(Basis(), at).looking_at(look), delta)
+
+## Remembers where the camera is now so the next shots glide there instead of cutting.
+func _start_blend(seconds: float) -> void:
+	if camera == null or not camera.is_inside_tree():
+		return
+	_blend_from = camera.global_transform
+	_blend_t = 0.0
+	_blend_len = seconds
+
+func _blended(target: Transform3D, delta: float) -> Transform3D:
+	if _blend_t >= 1.0:
+		return target
+	_blend_t = minf(1.0, _blend_t + delta / _blend_len)
+	var k := _blend_t * _blend_t * (3.0 - 2.0 * _blend_t)
+	var from := Quaternion(_blend_from.basis.orthonormalized())
+	var to := Quaternion(target.basis.orthonormalized())
+	return Transform3D(Basis(from.slerp(to, k)), _blend_from.origin.lerp(target.origin, k))
+
+## A big stamped word that slams onto the middle of the screen, then fades.
+func _pop(text: String) -> void:
+	if _pop_word == null:
+		return
+	_pop_word.text = text
+	_pop_word.visible = true
+	_pop_word.modulate.a = 1.0
+	_pop_word.scale = Vector2(2.4, 2.4)
+	_pop_word.rotation = -0.2
+	var tween := _pop_word.create_tween()
+	tween.tween_property(_pop_word, "scale", Vector2.ONE, 0.32).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+	tween.parallel().tween_property(_pop_word, "rotation", -0.06, 0.32)
+	tween.tween_callback(func() -> void:
+		play_sound("stamp")
+		_shake = maxf(_shake, 0.35)
+	)
+	tween.tween_interval(0.7)
+	tween.tween_property(_pop_word, "modulate:a", 0.0, 0.35)
+	tween.tween_callback(func() -> void: _pop_word.visible = false)
+
+## An ink blink over the screen while the runner is put back.
+func _flash_wipe() -> void:
+	if _wipe == null:
+		return
+	_wipe.modulate.a = 0.9
+	var tween := _wipe.create_tween()
+	tween.tween_property(_wipe, "modulate:a", 0.0, 0.55).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
 
 func _build_hud() -> void:
 	hud = Control.new()
 	root.add_child(hud)
 	hud.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	hud.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	var card = PanelContainer.new()
+	vignette = ColorRect.new()
+	var shader := Shader.new()
+	shader.code = VIGNETTE_SHADER
+	var material := ShaderMaterial.new()
+	material.shader = shader
+	material.set_shader_parameter("intensity", 0.0)
+	vignette.material = material
+	vignette.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	hud.add_child(vignette)
+	vignette.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	# The task list: a sticky note in the top-left corner.
+	var card = UiKit.StickyNote.new()
 	card.name = "HudCard"
 	hud.add_child(card)
-	card.position = Vector2(28, 25)
-	card.custom_minimum_size.x = 352
-	card.add_theme_stylebox_override("panel", _box(DARK_GLASS, 17))
+	card.position = Vector2(30, 24)
+	card.rotation = -0.03
+	card.custom_minimum_size.x = 330
 	card.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	hud_card = card
 	var content = VBoxContainer.new()
+	content.add_theme_constant_override("separation", 2)
 	card.add_child(content)
-	var row = HBoxContainer.new()
-	content.add_child(row)
-	stage_label = _label(row, "", 14, Color("#99dbca"))
-	stage_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	clock_label = _label(row, "", 14, LIGHT_TEXT)
-	objective = _label(content, "", 23, LIGHT_TEXT)
-	coworker_label = _label(content, "", 15, Color("#ffb994"))
-	toast = _label(hud, "", 19, LIGHT_TEXT)
-	toast.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	toast.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	toast.add_theme_constant_override("outline_size", 7)
-	toast.add_theme_color_override("font_outline_color", DARK_GLASS)
-	toast.set_anchors_and_offsets_preset(Control.PRESET_CENTER_TOP, Control.PRESET_MODE_MINSIZE, 26)
-	toast.hide()
-	var bottom = PanelContainer.new()
-	hud.add_child(bottom)
-	bottom.anchor_top = 1.0
-	bottom.anchor_bottom = 1.0
-	bottom.offset_left = 28
-	bottom.offset_top = -108
-	bottom.offset_bottom = -25
-	bottom.custom_minimum_size.x = 490
-	bottom.add_theme_stylebox_override("panel", _box(DARK_GLASS, 16))
-	bottom.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	var hints = VBoxContainer.new()
-	bottom.add_child(hints)
-	current_help = _label(hints, "", 18, LIGHT_TEXT)
-	feedback = _label(hints, "", 13, Color("#abd9cb"))
+	stage_label = _label(content, "", 22, Color(INK, 0.6))
+	objective = _label(content, "", 23, INK, "Display")
+	objective.custom_minimum_size.x = 300
+	checklist = UiKit.Checklist.new()
+	checklist.on_check = func() -> void: play_sound("check")
+	content.add_child(checklist)
+	coworker_label = _label(content, "", 22, UiKit.ORANGE.darkened(0.25))
+	# Punch clock in the top-right corner.
+	punch_clock = UiKit.PunchClock.new()
+	hud.add_child(punch_clock)
+	punch_clock.anchor_left = 1.0
+	punch_clock.anchor_right = 1.0
+	punch_clock.offset_left = -190
+	punch_clock.offset_right = -30
+	punch_clock.offset_top = 26
+	punch_clock.offset_bottom = 92
+	punch_clock.rotation = 0.02
+	hazard = UiKit.HazardTape.new()
+	hazard.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	hud.add_child(hazard)
+	hazard.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	slip = UiKit.Slip.new()
+	slip.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	slip.visible = false
+	hud.add_child(slip)
+	slip.anchor_right = 1.0
+	slip.offset_top = 70
+	slip.offset_bottom = 230
+	key_prompt = UiKit.KeyPrompt.new()
+	key_prompt.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	hud.add_child(key_prompt)
+	key_prompt.anchor_left = 0.5
+	key_prompt.anchor_right = 0.5
+	key_prompt.anchor_top = 0.62
+	key_prompt.anchor_bottom = 0.62
+	key_prompt.offset_left = -300
+	key_prompt.offset_right = 300
+	key_prompt.offset_top = -40
+	key_prompt.offset_bottom = 40
+	pointer = UiKit.Pointer.new()
+	pointer.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	pointer.visible = false
+	hud.add_child(pointer)
+	pointer.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	# The current hint, on a strip of paper taped to the bottom of the screen.
+	guidance = UiKit.Strip.new()
+	guidance.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	hud.add_child(guidance)
+	guidance.anchor_left = 0.5
+	guidance.anchor_right = 0.5
+	guidance.anchor_top = 1.0
+	guidance.anchor_bottom = 1.0
+	guidance.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	guidance.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	guidance.offset_bottom = -26
+	guidance.rotation = 0.008
+	current_help = _label(guidance, "", 28, INK)
+	current_help.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	key_strip = UiKit.KeyStrip.new()
+	key_strip.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	hud.add_child(key_strip)
+	key_strip.anchor_top = 1.0
+	key_strip.anchor_bottom = 1.0
+	key_strip.offset_left = 34
+	key_strip.offset_top = -190
+	key_strip.offset_bottom = -106
+	key_strip.modulate.a = 0.0
+	_pop_word = _label(hud, "", 120, UiKit.HAZARD, "Display")
+	_pop_word.add_theme_color_override("font_outline_color", INK)
+	_pop_word.add_theme_constant_override("outline_size", 26)
+	_pop_word.add_theme_color_override("font_shadow_color", Color(0, 0, 0, 0.45))
+	_pop_word.add_theme_constant_override("shadow_offset_x", 6)
+	_pop_word.add_theme_constant_override("shadow_offset_y", 8)
+	_pop_word.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_pop_word.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	_pop_word.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_pop_word.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
+	_pop_word.offset_left = -360
+	_pop_word.offset_right = 360
+	_pop_word.offset_top = -170
+	_pop_word.offset_bottom = -10
+	_pop_word.pivot_offset = Vector2(360, 80)
+	_pop_word.visible = false
+	_wipe = ColorRect.new()
+	_wipe.color = INK.darkened(0.4)
+	_wipe.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_wipe.modulate.a = 0.0
+	hud.add_child(_wipe)
+	_wipe.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+
+func _build_world_markers() -> void:
+	var display: Font = root.theme.get_font("font", "Display")
+	# Name badge over the coworker.
+	_nametag = Label3D.new()
+	_nametag.text = "동료"
+	_nametag.font = display
+	_nametag.font_size = 72
+	_nametag.pixel_size = 0.00045
+	_nametag.outline_size = 22
+	_nametag.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	_nametag.no_depth_test = true
+	_nametag.render_priority = 10
+	_nametag.visible = false
+	session.add_child(_nametag)
+	# A keycap that floats over whatever can be used right now.
+	_marker = Node3D.new()
+	_marker.visible = false
+	session.add_child(_marker)
+	var cap := MeshInstance3D.new()
+	var cap_mesh := BoxMesh.new()
+	cap_mesh.size = Vector3(0.07, 0.07, 0.024)
+	cap.mesh = cap_mesh
+	cap.material_override = _marker_material(Color("#f3f1ea"))
+	_marker.add_child(cap)
+	var skirt := MeshInstance3D.new()
+	var skirt_mesh := BoxMesh.new()
+	skirt_mesh.size = Vector3(0.076, 0.076, 0.014)
+	skirt.mesh = skirt_mesh
+	skirt.position = Vector3(0, -0.006, -0.012)
+	skirt.material_override = _marker_material(Color("#5b636b"))
+	_marker.add_child(skirt)
+	var letter := Label3D.new()
+	letter.name = "Letter"
+	letter.text = "E"
+	letter.font = display
+	letter.font_size = 96
+	letter.pixel_size = 0.00045
+	letter.modulate = INK
+	letter.outline_size = 0
+	letter.no_depth_test = true
+	letter.render_priority = 12
+	letter.position = Vector3(0, 0, 0.0125)
+	_marker.add_child(letter)
+	# A small arrow over the next goal while nothing is in reach.
+	_goal = Node3D.new()
+	_goal.visible = false
+	session.add_child(_goal)
+	var arrow := MeshInstance3D.new()
+	var cone := CylinderMesh.new()
+	cone.top_radius = 0.022
+	cone.bottom_radius = 0.0
+	cone.height = 0.04
+	cone.radial_segments = 4
+	arrow.mesh = cone
+	arrow.material_override = _marker_material(Color("#ffb347"))
+	_goal.add_child(arrow)
+
+func _marker_material(color: Color) -> StandardMaterial3D:
+	var material := StandardMaterial3D.new()
+	material.albedo_color = color
+	material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	material.no_depth_test = true
+	material.render_priority = 11
+	return material
+
+var _prompt_at := Vector3.ZERO
+var _goal_at := Vector3.ZERO
+
+func _hide_world_markers() -> void:
+	if _marker != null:
+		_marker.visible = false
+		_goal.visible = false
+		_nametag.visible = false
+		pointer.visible = false
+
+func _update_world_markers(delta: float) -> void:
+	var bob := sin(_marker_time * 4.0) * 0.008
+	_marker.visible = _prompt_at != Vector3.ZERO and screen == "play"
+	if _marker.visible:
+		_marker.position = _prompt_at + Vector3.UP * (0.09 + bob)
+		_marker.look_at(camera.global_position, Vector3.UP, true)
+		var press := clampf(sin(_marker_time * 5.0) * 3.0, 0.0, 1.0)
+		_marker.scale = Vector3.ONE * (1.0 - press * 0.08)
+	_goal.visible = _goal_at != Vector3.ZERO and not _marker.visible and screen == "play"
+	if _goal.visible:
+		_goal.position = _goal_at + Vector3.UP * (0.12 + bob * 1.5)
+		_goal.rotation.y += delta * 2.0
+	var remote_visible: bool = session.get("remote_visible") == true and session.get("playing") == true
+	var slot: int = int(session.get("slot")) if session.get("slot") != null else 0
+	var mate_color := UiKit.ORANGE if slot == 0 else UiKit.TEAL
+	_nametag.visible = remote_visible
+	pointer.visible = false
+	if not remote_visible:
+		return
+	var mate: Vector3 = session.get("remote_position")
+	_nametag.position = mate + Vector3.UP * 0.17
+	_nametag.modulate = mate_color
+	_nametag.outline_modulate = Color(0.08, 0.08, 0.08, 0.9)
+	var head := mate + Vector3.UP * 0.1
+	var view_size := hud.size
+	var on_screen := false
+	var spot := Vector2.ZERO
+	if not camera.is_position_behind(head):
+		spot = camera.unproject_position(head)
+		on_screen = Rect2(Vector2(40, 40), view_size - Vector2(80, 80)).has_point(spot)
+	if on_screen:
+		return
+	var center := view_size / 2.0
+	var direction := spot - center
+	if camera.is_position_behind(head):
+		var local := camera.global_transform.affine_inverse() * head
+		direction = Vector2(local.x, -local.y).normalized() * 100.0
+		if direction.length() < 0.01:
+			direction = Vector2(0, 100)
+	var bounds := center - Vector2(70, 70)
+	var scale := minf(bounds.x / maxf(absf(direction.x), 0.001), bounds.y / maxf(absf(direction.y), 0.001))
+	pointer.target = center + direction * scale
+	pointer.angle = direction.angle()
+	pointer.color = mate_color
+	pointer.visible = true
+
+func _prompt_target(prompt: String) -> Vector3:
+	if prompt.is_empty():
+		return Vector3.ZERO
+	if prompt.contains("서랍"):
+		return Run.Office.DRAWER_HANDLE
+	if prompt.contains("집게 챙기기"):
+		return Run.Office.CLIP
+	if prompt.contains("판자를 홈에"):
+		return Run.Office.BOARD_NOTCH
+	if prompt.contains("판자"):
+		return Run.Office.BOARD_HANDLE
+	if prompt.contains("받침대"):
+		return Run.Office.TRAY_HANDLE
+	if prompt.contains("버튼"):
+		return Run.Office.STOP_BUTTON
+	return Vector3.ZERO
+
+## Preview workers stand in the menus: on the box in the lobby, cheering on the shelf after.
+func _show_previews(mode: String, count := 0) -> void:
+	if mode != _preview_mode and screen != "play":
+		_start_blend(1.1)
+	if mode != _preview_mode or count != _previews.size():
+		var keep := _previews.size()
+		if mode != _preview_mode:
+			for runner in _previews:
+				runner.queue_free()
+			_previews.clear()
+			keep = 0
+		while _previews.size() > count:
+			_previews.pop_back().queue_free()
+		while _previews.size() < count:
+			var slot := _previews.size()
+			var runner = Runner.new()
+			runner.configure(slot, true)
+			session.add_child(runner)
+			if mode == "lobby":
+				runner.place_at(Run.Office.START + Vector3(-0.15, 0.0, -0.10 + slot * 0.12))
+				if slot >= keep and keep > 0:
+					# A coworker who just joined drops in from above.
+					runner.place_at(Run.Office.START + Vector3(-0.15, 0.35, 0.02))
+			else:
+				runner.place_at(Vector3(2.02, 0.875, -0.1 + slot * 0.2))
+			runner.last_y = runner.position.y
+			_previews.append(runner)
+	_preview_mode = mode
+	logo.visible = mode == "" and screen in ["connect", "wait", "update", "settings"]
+
+func _update_previews(delta: float) -> void:
+	if _previews.is_empty():
+		return
+	_preview_jump += delta
+	for i in _previews.size():
+		var runner = _previews[i]
+		var hop := false
+		if _preview_mode == "result":
+			hop = fmod(_preview_jump + i * 0.55, 1.3) < delta
+		runner.move_input(Vector2.ZERO, hop, delta)
+		runner.animate_runner(Vector2.ZERO, delta, true)
+		var to_camera: Vector3 = camera.global_position - runner.global_position
+		runner.body_visual.rotation.y = atan2(-to_camera.x, -to_camera.z)
 
 func _time(seconds: int) -> String:
 	return "%02d:%02d" % [floori(seconds / 60.0), seconds % 60]
 
 func update_expedition(progress: Dictionary, at: Vector3, seconds: int, prompt: String, coworker: String, first_person: bool) -> void:
-	clock_label.text = _time(seconds)
+	punch_clock.set_time(_time(seconds))
 	objective.text = "선반 위 비상 정지 버튼에 도착"
 	var below_desk := at.x < Run.Office.DESK_START or at.y < Run.Office.DESK_TOP - 0.012
 	var on_shelf := Run.on_shelf(at)
 	var on_quiet_path := at.x > Run.Office.DESK_END and at.z < 0.0
 	stage_label.text = "책상 체크포인트"
+	stage_label.add_theme_color_override("font_color", Color(INK, 0.6))
 	match progress.chase:
 		Run.Chase.ARMED:
 			stage_label.text = "주의 · 금속판에 오르면 추격 시작"
+			stage_label.add_theme_color_override("font_color", UiKit.RED_INK)
 		Run.Chase.WARNING:
 			stage_label.text = "청소기가 켜집니다! · 높은 선반으로"
+			stage_label.add_theme_color_override("font_color", UiKit.RED_INK)
 		Run.Chase.PURSUING:
 			stage_label.text = "추격 중 · 높은 선반으로!"
+			stage_label.add_theme_color_override("font_color", UiKit.RED_INK)
 	if below_desk:
 		stage_label.text = "책상 아래"
 	elif on_shelf:
@@ -482,12 +1079,36 @@ func update_expedition(progress: Dictionary, at: Vector3, seconds: int, prompt: 
 		stage_label.text = "초록 판자 길"
 	coworker_label.text = coworker
 	coworker_label.visible = not coworker.is_empty()
+	var path_open: bool = progress.fixed or progress.tray
+	checklist.set_items([
+		["서랍 열기", progress.drawer],
+		["책상 위 체크포인트", progress.checkpoint],
+		["길 열기 · 판자나 받침대", path_open],
+		["선반에서 비상 정지", false],
+	])
+	# The chase: hazard tape, a red pulse at the edges and a jolt when it starts.
+	var chase: int = progress.chase
+	if chase != _last_chase:
+		if chase == Run.Chase.WARNING:
+			_shake = maxf(_shake, 0.6)
+			play_sound("tape")
+		_last_chase = chase
+	match chase:
+		Run.Chase.WARNING:
+			hazard.show_text("청소기 출동!")
+			_vignette_target = 0.35
+		Run.Chase.PURSUING:
+			hazard.show_text("추격 중! 높은 선반으로")
+			_vignette_target = 0.55
+		_:
+			hazard.hide_tape()
+			_vignette_target = 0.0
 	if Input.mouse_mode != Input.MOUSE_MODE_CAPTURED and DisplayServer.get_name() != "headless":
 		current_help.text = "클릭하면 시점 조작을 다시 켭니다."
 	elif not prompt.is_empty():
 		current_help.text = prompt
 	elif below_desk or not progress.checkpoint:
-		current_help.text = "열린 서랍을 밟고 책상 위로 올라가세요." if progress.drawer else "상자를 밟고 올라가 서랍 손잡이에 다가가세요."
+		current_help.text = "열린 서랍을 밟고 책상 위로 올라가세요." if progress.drawer else "책 더미를 밟고 올라가 서랍 손잡이에 다가가세요."
 	elif on_shelf:
 		current_help.text = "선반 위 비상 정지 버튼에 다가가세요."
 	elif on_quiet_path:
@@ -503,7 +1124,20 @@ func update_expedition(progress: Dictionary, at: Vector3, seconds: int, prompt: 
 		current_help.text = "책상 위에서 초록 판자와 금속 받침대를 살펴보세요."
 	else:
 		current_help.text = "열린 길을 따라 선반으로 올라가세요."
-	feedback.text = "WASD 이동    Space 점프    V %s 전환    Esc 메뉴" % ("3인칭" if first_person else "1인칭")
+	# A prompt goes to the keycap under the crosshair; the strip keeps the general hint.
+	var acting := not prompt.is_empty() and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED
+	key_prompt.set_prompt(prompt if acting else "")
+	guidance.visible = not acting
+	_prompt_at = _prompt_target(prompt) if acting else Vector3.ZERO
+	_goal_at = Vector3.ZERO
+	if not progress.drawer:
+		_goal_at = Run.Office.DRAWER_HANDLE
+	elif not progress.checkpoint:
+		_goal_at = Run.Office.CHECKPOINT
+	elif path_open and not on_shelf:
+		_goal_at = Run.Office.STOP_BUTTON
+	key_strip.first_person = first_person
+	key_strip.queue_redraw()
 
 func reset_camera(at: Vector3) -> void:
 	camera_anchor = at + Vector3.UP * 0.108
@@ -518,4 +1152,8 @@ func follow(at: Vector3, yaw: float, pitch: float, first_person: bool, delta: fl
 		var obstruction = session.get_world_3d().direct_space_state.intersect_ray(query)
 		if not obstruction.is_empty():
 			proposed = obstruction.position.move_toward(head, 0.03)
-	camera.global_transform = Transform3D(orientation, proposed)
+	if _shake > 0.0:
+		var amount := _shake * _shake * 0.02
+		proposed += orientation * Vector3(randf_range(-amount, amount), randf_range(-amount, amount), 0.0)
+	camera.fov = settings.fov
+	camera.global_transform = _blended(Transform3D(orientation, proposed), delta)

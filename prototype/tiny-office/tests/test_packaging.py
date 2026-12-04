@@ -59,8 +59,9 @@ def test_notices(build, work):
     check("Noto Sans KR" in client_notices, "the client notices attribute the font")
     check("godot/" not in client_notices, "the client notices do not point at the retired tree")
     check("Security Lab" not in client_notices, "the retired game is not credited")
-    check("Quaternius" not in client_notices and "Gaegu" not in client_notices,
-          "unused third-party assets are not credited")
+    check("Quaternius" not in client_notices, "unused third-party assets are not credited")
+    check("Black Han Sans" in client_notices and "Gaegu" in client_notices,
+          "the bundled display and handwriting fonts are credited")
 
     server_notices = tar_member(server, "TinyOffice-Linux-Server/LICENSES.txt")
     check(server_notices.startswith("SMALL BUSINESS"), "the server notices start with the product name")

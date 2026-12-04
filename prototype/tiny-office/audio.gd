@@ -5,7 +5,7 @@ extends Node
 ## gameplay events are actually wired to a cue.
 
 const RATE := 22050
-const POOL := 4
+const POOL := 6
 const VOLUME_DB := -7.0
 
 ## name: [start hertz, end hertz, seconds, amplitude]
@@ -19,6 +19,16 @@ const CUES := {
 	"join": [600.0, 780.0, 0.14, 0.26],
 	"leave": [700.0, 470.0, 0.16, 0.26],
 	"start": [480.0, 760.0, 0.22, 0.30],
+	"hover": [1900.0, 2300.0, 0.03, 0.10],
+}
+
+## Paper and rubber sounds for the UI. name: [seconds, amplitude, brightness 0..1, thump hertz]
+const NOISES := {
+	"click": [0.07, 0.40, 0.25, 210.0],
+	"stamp": [0.22, 0.62, 0.18, 90.0],
+	"paper": [0.26, 0.26, 0.55, 0.0],
+	"check": [0.16, 0.22, 0.85, 0.0],
+	"tape": [0.34, 0.30, 0.70, 0.0],
 }
 
 var streams: Dictionary = {}
@@ -37,6 +47,9 @@ func _ready() -> void:
 	for cue_name in CUES:
 		var cue: Array = CUES[cue_name]
 		streams[cue_name] = _tone(cue[0], cue[1], cue[2], cue[3])
+	for cue_name in NOISES:
+		var noise: Array = NOISES[cue_name]
+		streams[cue_name] = _noise(cue_name.hash(), noise[0], noise[1], noise[2], noise[3])
 
 func play(cue: String) -> bool:
 	counts[cue] = int(counts.get(cue, 0)) + 1
@@ -59,6 +72,30 @@ func _tone(from_hz: float, to_hz: float, seconds: float, amplitude: float) -> Au
 		var envelope := minf(1.0, t * 45.0) * pow(1.0 - t, 1.7)
 		var sample := (sin(phase) + 0.3 * sin(phase * 2.0)) * envelope * amplitude
 		data.encode_s16(i * 2, int(clampf(sample, -1.0, 1.0) * 32767.0))
+	var stream := AudioStreamWAV.new()
+	stream.format = AudioStreamWAV.FORMAT_16_BITS
+	stream.mix_rate = RATE
+	stream.stereo = false
+	stream.data = data
+	return stream
+
+func _noise(seed: int, seconds: float, amplitude: float, brightness: float, thump_hz: float) -> AudioStreamWAV:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = seed
+	var count := maxi(1, int(RATE * seconds))
+	var data := PackedByteArray()
+	data.resize(count * 2)
+	var low := 0.0
+	var phase := 0.0
+	for i in range(count):
+		var t := float(i) / float(count)
+		low += (rng.randf_range(-1.0, 1.0) - low) * brightness
+		var envelope := minf(1.0, t * 80.0) * pow(1.0 - t, 2.4)
+		var sample := low * envelope
+		if thump_hz > 0.0:
+			phase += TAU * lerpf(thump_hz * 1.6, thump_hz, t) / RATE
+			sample += sin(phase) * pow(1.0 - t, 4.0) * 0.9
+		data.encode_s16(i * 2, int(clampf(sample * amplitude, -1.0, 1.0) * 32767.0))
 	var stream := AudioStreamWAV.new()
 	stream.format = AudioStreamWAV.FORMAT_16_BITS
 	stream.mix_rate = RATE

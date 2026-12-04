@@ -6,9 +6,9 @@ const Run = preload("res://run.gd")
 const View = preload("res://view.gd")
 const ConnectHistory = preload("res://connect_history.gd")
 const PUBLIC_SERVER := "wss://tinyoffice.feentn.com/play"
-const PROTOCOL = "tiny-office-5"
+const PROTOCOL = "tiny-office-6"
 const Updates = preload("res://updates.gd")
-const LEGACY_PROTOCOLS := ["tiny-office-4", "tiny-office-3", "tiny-office-2", "tiny-office-1"]
+const LEGACY_PROTOCOLS := ["tiny-office-5", "tiny-office-4", "tiny-office-3", "tiny-office-2", "tiny-office-1"]
 const CLIENT_AUTH := "tiny-office-update-client-1"
 const SERVER_AUTH := "tiny-office-update-server-1"
 const DEFAULT_PORT = 30820
@@ -878,7 +878,9 @@ func _unhandled_input(event: InputEvent) -> void:
 			view.show_play()
 		return
 	if event is InputEventMouseMotion:
-		camera_yaw -= event.relative.x * 0.003
-		camera_pitch = clampf(camera_pitch - event.relative.y * 0.003, -1.23, 0.95)
+		var turn: float = 0.003 * view.settings.sensitivity
+		var tilt: float = -turn if view.settings.invert_y else turn
+		camera_yaw -= event.relative.x * turn
+		camera_pitch = clampf(camera_pitch - event.relative.y * tilt, -1.23, 0.95)
 	elif event.is_action_pressed("interact"):
 		interact.rpc_id(1, expedition_id)

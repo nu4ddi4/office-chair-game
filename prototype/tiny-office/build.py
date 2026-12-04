@@ -65,6 +65,9 @@ def template_environment(templates, work):
     return {**os.environ, "XDG_DATA_HOME": str(data)}
 
 
+CLIENT_ASSETS = ("assets/props", "assets/textures", "assets/characters", "assets/fonts")
+
+
 ## The notices shipped with a package: this game, the engine with its bundled third-party
 ## components, and the Korean font, which only the clients bundle.
 def notices_for(kind):
@@ -242,6 +245,10 @@ def main():
             generated = stage / "generated"
             generated.mkdir()
             shutil.copy2(PROJECT / "assets" / "fonts" / "NotoSansKR.ttf", generated / "NotoSansKR.ttf")
+            # Models, textures, the rigged character and the display fonts only ship with clients;
+            # the server preset excludes these folders and never loads them.
+            for folder in CLIENT_ASSETS:
+                shutil.copytree(PROJECT / folder, stage / folder)
         env = template_environment(args.templates, work)
         godot(args.godot, "--headless", "--path", str(stage), "--editor", "--import", "--quit", env=env)
         artifacts = []
