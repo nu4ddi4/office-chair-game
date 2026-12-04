@@ -54,7 +54,8 @@ var tray_block: StaticBody3D
 var clip: MeshInstance3D
 var cleaner: MeshInstance3D
 
-var _materials: Dictionary = {}
+# Shared materials and bevelled meshes, keyed by their parameters.
+var _cache: Dictionary = {}
 var _rng := RandomNumberGenerator.new()
 
 func build(graphics: bool) -> void:
@@ -84,7 +85,7 @@ func build(graphics: bool) -> void:
 		_platform(1.46, 0.72, LOUD_Z, 0.24, 0.34, METAL, graphics),
 		_platform(1.665, 0.82, LOUD_Z, 0.24, 0.34, METAL, graphics),
 	]
-	_platform(2.105, 0.87, 0.0, 0.63, 1.20, WOOD, graphics)
+	var shelf := _platform(2.105, 0.87, 0.0, 0.63, 1.20, WOOD, graphics)
 
 	_build_solids()
 	if not graphics:
@@ -100,7 +101,7 @@ func build(graphics: bool) -> void:
 		_dress_box_stack(step)
 	for step in loud:
 		_dress_filing_cabinet(step)
-	_dress_bookcase()
+	_dress_bookcase(shelf)
 
 	drawer_handle = _box(drawer, DRAWER_GRIP, Vector3(0.025, 0.034, 0.18), METAL, _mat(METAL, 0.3, 0.8))
 	# Ruler pivot and the two erasers that hold its far end.
@@ -119,7 +120,7 @@ func build(graphics: bool) -> void:
 	lamp_material.emission_energy_multiplier = 1.6
 
 	board = _box(self, Vector3(0.18, 0.437, -0.25), Vector3(0.06, 0.012, 0.61), GREEN, _mat(GREEN, 0.45))
-	_ruler_ticks(board, Vector3(0.024, 0.0, 0.0), 0.61, Vector3.BACK, Vector3.RIGHT)
+	_ruler_ticks(board, Vector3(0.03, 0.0065, 0.0), 0.61, Vector3.BACK, Vector3.LEFT, 0.6)
 
 	tray = _box(self, Vector3(0.25, 0.485, LOUD_Z), Vector3(0.080, 0.11, 0.33), METAL, _mat(METAL, 0.35, 0.75))
 	_box(tray, Vector3(-0.036, 0.06, 0), Vector3(0.012, 0.012, 0.33), STEEL, _mat(STEEL, 0.3, 0.8))
@@ -207,14 +208,7 @@ func _platform(x: float, top: float, z: float, length: float, width: float, colo
 	return body
 
 func _solid(at: Vector3, size: Vector3, color: Color, graphics: bool) -> StaticBody3D:
-	var body := StaticBody3D.new()
-	body.position = at
-	var collider := CollisionShape3D.new()
-	var shape := BoxShape3D.new()
-	shape.size = size
-	collider.shape = shape
-	body.add_child(collider)
-	add_child(body)
+	var body := _block(at, size)
 	if graphics:
 		_box(body, Vector3.ZERO, size, color)
 	return body
@@ -237,8 +231,8 @@ func _box(parent: Node3D, at: Vector3, size: Vector3, color: Color, material: St
 # instead of meeting at a hard line. Meshes are shared between boxes of the same size.
 func _bevelled(size: Vector3) -> Mesh:
 	var key := "bevel/%.4f/%.4f/%.4f" % [size.x, size.y, size.z]
-	if _materials.has(key):
-		return _materials[key]
+	if _cache.has(key):
+		return _cache[key]
 	var bevel := minf(0.008, minf(size.x, minf(size.y, size.z)) * 0.22)
 	var mesh: Mesh
 	if bevel < 0.0012:
@@ -247,7 +241,7 @@ func _bevelled(size: Vector3) -> Mesh:
 		mesh = plain
 	else:
 		mesh = _chamfer_box(size / 2.0, bevel)
-	_materials[key] = mesh
+	_cache[key] = mesh
 	return mesh
 
 func _chamfer_box(half: Vector3, b: float) -> ArrayMesh:
@@ -296,10 +290,12 @@ func _chamfer_box(half: Vector3, b: float) -> ArrayMesh:
 			center += point
 		center /= polygon.size()
 		var normal: Vector3 = (polygon[1] - polygon[0]).cross(polygon[2] - polygon[0]).normalized()
+		# Godot draws clockwise triangles as front faces: wind each polygon so its cross product
+		# points inward, and give it the outward normal.
 		if normal.dot(center) > 0.0:
 			polygon.reverse()
+		else:
 			normal = -normal
-		normal = -normal
 		for i in range(1, polygon.size() - 1):
 			for point in [polygon[0], polygon[i], polygon[i + 1]]:
 				tool.set_normal(normal)
@@ -329,13 +325,13 @@ func _cylinder(parent: Node3D, at: Vector3, radius: float, height: float, color:
 
 func _mat(color: Color, roughness := 0.8, metallic := 0.0) -> StandardMaterial3D:
 	var key := "%s/%.2f/%.2f" % [color.to_html(), roughness, metallic]
-	if not _materials.has(key):
+	if not _cache.has(key):
 		var material := StandardMaterial3D.new()
 		material.albedo_color = color
 		material.roughness = roughness
 		material.metallic = metallic
-		_materials[key] = material
-	return _materials[key]
+		_cache[key] = material
+	return _cache[key]
 
 # --- Scanned assets (client only: the server builds without graphics and never loads these) --
 
@@ -347,8 +343,8 @@ const TEXTURE_PATH := "res://assets/textures/%s/%s_%s_1k.jpg"
 # With `surface_only` the scan's colour is dropped and only its relief and roughness are kept.
 func _pbr(name: String, tiles_per_unit: float, tint := Color.WHITE, roughness := 1.0, surface_only := false) -> StandardMaterial3D:
 	var key := "pbr/%s/%.3f/%s/%.2f/%s" % [name, tiles_per_unit, tint.to_html(), roughness, surface_only]
-	if _materials.has(key):
-		return _materials[key]
+	if _cache.has(key):
+		return _cache[key]
 	var material := StandardMaterial3D.new()
 	if not surface_only:
 		material.albedo_texture = load(TEXTURE_PATH % [name, name, "diff"])
@@ -362,7 +358,7 @@ func _pbr(name: String, tiles_per_unit: float, tint := Color.WHITE, roughness :=
 	material.uv1_world_triplanar = true
 	material.uv1_scale = Vector3.ONE * tiles_per_unit
 	material.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
-	_materials[key] = material
+	_cache[key] = material
 	return material
 
 # Places a model so its bounds fill `size` (in the model's own axes, before `yaw`), standing on
@@ -475,20 +471,17 @@ func _dress_ruler(body: StaticBody3D, length: float, width: float, along_x: bool
 	var edge := Vector3(0, 0.0355, width / 2.0 - 0.02)
 	_ruler_ticks(body, edge, length, Vector3.RIGHT if along_x else Vector3.BACK, Vector3.FORWARD)
 
-func _ruler_ticks(parent: Node3D, edge: Vector3, length: float, along: Vector3, inward: Vector3) -> void:
+# Tick marks along one edge; every fourth is long. `reach` scales how far they run inward.
+func _ruler_ticks(parent: Node3D, edge: Vector3, length: float, along: Vector3, inward: Vector3, reach := 1.0) -> void:
 	var material := _mat(INK.lightened(0.1), 0.6)
 	var count := int(length / 0.025)
 	for i in count + 1:
 		var t := -length / 2.0 + 0.012 + i * 0.025
 		if t > length / 2.0 - 0.01:
 			break
-		var long := 0.05 if i % 4 == 0 else 0.025
-		var at := edge + along * t + inward * (long / 2.0)
-		var size := Vector3(0.003, 0.002, long) if along == Vector3.RIGHT else Vector3(long, 0.002, 0.003)
-		if parent == board:
-			at = Vector3(0.03 - long * 0.3, 0.0065, t)
-			size = Vector3(long * 0.6, 0.002, 0.003)
-		_box(parent, at, size, INK, material)
+		var long := (0.05 if i % 4 == 0 else 0.025) * reach
+		var size := along.abs() * 0.003 + inward.abs() * long + Vector3(0, 0.002, 0)
+		_box(parent, edge + along * t + inward * (long / 2.0), size, INK, material)
 
 func _dress_ramp(length: float) -> void:
 	var surface: MeshInstance3D = ramp.get_child(1)
@@ -529,20 +522,17 @@ func _dress_filing_cabinet(step: StaticBody3D) -> void:
 		_box(body, Vector3(0, y + height / drawers * 0.22, size.z / 2.0 - 0.001), Vector3(size.x * 0.45, 0.018, 0.012), METAL, _mat(METAL, 0.25, 0.9))
 		_box(body, Vector3(0, y + height / drawers * 0.36, size.z / 2.0 - 0.003), Vector3(size.x * 0.28, 0.03, 0.003), PAPER, _mat(PAPER, 0.95))
 
-func _dress_bookcase() -> void:
+func _dress_bookcase(slab: StaticBody3D) -> void:
 	var front := SHELF_START
 	var back := 2.42
 	var depth := back - front
 	var center_x := (front + back) / 2.0
 	var top := 0.87 - 0.07
-	var wood := _pbr("walnut_veneer", 0.9)
 	# The walkable top of the bookcase is a walnut slab.
-	for body in get_children():
-		if body is StaticBody3D and body.position.is_equal_approx(Vector3(2.105, 0.835, 0.0)):
-			(body.get_child(1) as MeshInstance3D).material_override = wood
+	(slab.get_child(1) as MeshInstance3D).material_override = _pbr("walnut_veneer", 0.9)
 	# A scanned bookshelf fills the collision volume under the slab, open side toward the route.
 	var height := top - FLOOR_Y
-	var case := _prop(self, "wooden_bookshelf_worn", Vector3(center_x, FLOOR_Y, 0), Vector3(1.20, height, depth), -PI / 2.0)
+	_prop(self, "wooden_bookshelf_worn", Vector3(center_x, FLOOR_Y, 0), Vector3(1.20, height, depth), -PI / 2.0)
 	# Its shelf boards sit at these heights in the model (out of 2.063), so the sets stand on them.
 	var scale := height / 2.063
 	for board_y in [0.06, 0.35, 0.63, 0.92, 1.23, 1.62]:
@@ -556,7 +546,6 @@ func _dress_bookcase() -> void:
 				var books := _prop(self, "book_encyclopedia_set_01", Vector3(front + depth * 0.45, y, z + wide / 2.0), Vector3(wide, 0.0, 0.0), -PI / 2.0, true)
 				books.scale.y = minf(1.0, 0.16 / (0.237 * wide / 0.551))
 			z += wide + _rng.randf_range(0.01, 0.05)
-	case.name = "Bookcase"
 
 func _eraser(at: Vector3) -> void:
 	var block := _box(self, at + Vector3.UP * 0.012, Vector3(0.10, 0.024, 0.034), Color("#f2b8b0"), _mat(Color("#f2b8b0"), 0.95))
@@ -653,8 +642,7 @@ func _build_room() -> void:
 	led_material.emission_enabled = true
 	led_material.emission = Color("#ff4a3a")
 	led_material.emission_energy_multiplier = 3.0
-	# Window light on the side wall.
-	# Daylight sky with a far skyline, drawn unshaded so it reads as outside light.
+	# A window on the side wall: daylight sky and a far skyline, unshaded so they read as outside.
 	var sky_material := StandardMaterial3D.new()
 	sky_material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	sky_material.albedo_color = Color("#c6dbe6")
@@ -675,20 +663,22 @@ func _build_room() -> void:
 		skyline += wide + _rng.randf_range(0.0, 0.05)
 	var frame := _mat(PAPER.darkened(0.08), 0.5)
 	for z in [-1.1, -0.6, -0.1]:
-		_box(room, Vector3(3.53, FLOOR_Y + 2.4, z + (0.0 if z == -0.6 else 0.0)), Vector3(0.04, 1.58, 0.05 if z == -0.6 else 0.08), PAPER, frame)
+		_box(room, Vector3(3.53, FLOOR_Y + 2.4, z), Vector3(0.04, 1.58, 0.05 if z == -0.6 else 0.08), PAPER, frame)
 	for y in [-0.75, 0.0, 0.75]:
 		_box(room, Vector3(3.53, FLOOR_Y + 2.4 + y, -0.6), Vector3(0.04 if y == 0.0 else 0.06, 0.05 if y == 0.0 else 0.08, 2.28), PAPER, frame)
-	for footprint in [] if _forward_plus() else [
-		[Vector2(-1.45, 0.0), Vector2(1.34, 1.12)],
-		[Vector2(-0.02, 0.0), Vector2(0.73, 1.14)],
-		[Vector2(1.357, QUIET_Z), Vector2(0.865, 0.31)],
-		[Vector2(1.515, LOUD_Z), Vector2(0.54, 0.34)],
-		[Vector2(2.105, 0.0), Vector2(0.63, 1.2)],
-		[Vector2(2.75, -1.55), Vector2(0.8, 0.8)],
-		[Vector2(-2.35, 0.95), Vector2(0.34, 0.34)],
-		[Vector2(-1.0, -1.35), Vector2(0.36, 0.3)],
-	]:
-		_contact_shadow(room, footprint[0], footprint[1])
+	# Forward+ has SSAO and SDFGI; the compatibility renderer gets fake floor shadows instead.
+	if not _forward_plus():
+		for footprint in [
+			[Vector2(-1.45, 0.0), Vector2(1.34, 1.12)],
+			[Vector2(-0.02, 0.0), Vector2(0.73, 1.14)],
+			[Vector2(1.357, QUIET_Z), Vector2(0.865, 0.31)],
+			[Vector2(1.515, LOUD_Z), Vector2(0.54, 0.34)],
+			[Vector2(2.105, 0.0), Vector2(0.63, 1.2)],
+			[Vector2(2.75, -1.55), Vector2(0.8, 0.8)],
+			[Vector2(-2.35, 0.95), Vector2(0.34, 0.34)],
+			[Vector2(-1.0, -1.35), Vector2(0.36, 0.3)],
+		]:
+			_contact_shadow(room, footprint[0], footprint[1])
 	_build_chair_caster(room, Vector3(-1.0, FLOOR_Y, -1.35))
 	_build_bin(room, Vector3(2.75, FLOOR_Y, -1.55))
 	_build_pencil(room, Vector3(0.55, FLOOR_Y + 0.03, 1.0), 0.3)
@@ -721,7 +711,7 @@ func _build_room() -> void:
 
 # Soft darkening of the floor around something standing on it, standing in for ambient occlusion.
 func _contact_shadow(parent: Node3D, center: Vector2, footprint: Vector2) -> void:
-	if not _materials.has("contact"):
+	if not _cache.has("contact"):
 		var gradient := Gradient.new()
 		gradient.set_color(0, Color(0.03, 0.03, 0.04, 0.55))
 		gradient.set_color(1, Color(0.03, 0.03, 0.04, 0.0))
@@ -737,12 +727,12 @@ func _contact_shadow(parent: Node3D, center: Vector2, footprint: Vector2) -> voi
 		material.albedo_texture = texture
 		material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 		material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-		_materials["contact"] = material
+		_cache["contact"] = material
 	var plane := PlaneMesh.new()
 	plane.size = footprint + Vector2(0.34, 0.34)
 	var visual := MeshInstance3D.new()
 	visual.mesh = plane
-	visual.material_override = _materials["contact"]
+	visual.material_override = _cache["contact"]
 	visual.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	visual.position = Vector3(center.x, FLOOR_Y + 0.001, center.y)
 	parent.add_child(visual)
@@ -761,8 +751,7 @@ func _build_chair_caster(parent: Node3D, at: Vector3) -> void:
 	for side in [-1, 1]:
 		var wheel := _cylinder(parent, at + Vector3(0, 0.18, side * 0.07), 0.18, 0.11, INK, dark)
 		wheel.rotation.x = PI / 2.0
-		var hub := _cylinder(wheel, Vector3(0, side * 0.056, 0), 0.07, 0.004, STEEL, _mat(STEEL, 0.3, 0.7))
-		hub.rotation.x = 0
+		_cylinder(wheel, Vector3(0, side * 0.056, 0), 0.07, 0.004, STEEL, _mat(STEEL, 0.3, 0.7))
 	_box(parent, at + Vector3(0.0, 0.36, 0), Vector3(0.22, 0.06, 0.08), INK, dark)
 	_cylinder(parent, at + Vector3(0.0, 0.48, 0), 0.03, 0.2, STEEL, _mat(STEEL, 0.3, 0.7))
 

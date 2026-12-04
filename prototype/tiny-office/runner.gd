@@ -24,7 +24,6 @@ var shadow_material: StandardMaterial3D
 var dust: CPUParticles3D
 var squash := Vector3.ZERO
 var squash_velocity := Vector3.ZERO
-var idle_cycle := 0.0
 var last_y := 0.0
 var air_time := 0.0
 var fall_speed := 0.0
@@ -109,7 +108,6 @@ func animate_runner(motion: Vector2, delta: float, visible_runner: bool) -> void
 	if motion.length_squared() > 0.01:
 		body_visual.rotation.y = lerp_angle(body_visual.rotation.y, atan2(-motion.x, -motion.y), minf(delta * 14, 1))
 	var pace := minf(motion.length(), 1.0)
-	idle_cycle += delta
 	# Squash and stretch: a damped spring back to the rest scale.
 	squash_velocity += (-squash * 420.0 - squash_velocity * 22.0) * delta
 	squash += squash_velocity * delta

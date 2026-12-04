@@ -4,6 +4,9 @@ extends RefCounted
 ## rubber stamps, keycaps and a ruler slider. Nothing here needs an image file, and every piece
 ## reads its fonts from the theme types "Display" (chunky headings) and "Hand" (pen writing).
 
+## Inner classes reach the static helpers through this; constants they can use directly.
+const UiKit = preload("res://ui_kit.gd")
+
 const PAPER := Color("#f6f1e3")
 const PAPER_SHADE := Color("#e7dfca")
 const RULE := Color("#b8cbe0")
@@ -69,6 +72,13 @@ static func keycap(canvas: CanvasItem, font: Font, rect: Rect2, label: String, s
 	box(Color("#f3f1ea"), 7, 0, Vector2.ZERO, 2, Color("#b9bdc2")).draw(canvas.get_canvas_item(), Rect2(rect.position + Vector2(0, 5 - drop), rect.size))
 	centered(canvas, font, rect.get_center() + Vector2(0, 5 - drop), label, size, INK)
 
+## Strips a button's own boxes and text colour so a class can draw it as stationery instead.
+static func flatten(button: BaseButton) -> void:
+	for style in ["normal", "hover", "pressed", "disabled", "focus", "hover_pressed"]:
+		button.add_theme_stylebox_override(style, StyleBoxEmpty.new())
+	for color in ["font_color", "font_hover_color", "font_pressed_color", "font_focus_color", "font_disabled_color", "font_hover_pressed_color"]:
+		button.add_theme_color_override(color, Color(0, 0, 0, 0))
+
 
 ## A clipboard with a sheet of ruled paper. Children sit on the paper.
 class Clipboard extends PanelContainer:
@@ -89,7 +99,6 @@ class Clipboard extends PanelContainer:
 	func _draw() -> void:
 		var ci := get_canvas_item()
 		var outer := Rect2(Vector2.ZERO, size)
-		var UiKit = load("res://ui_kit.gd")
 		UiKit.box(UiKit.BOARD, 20, 22, Vector2(8, 14)).draw(ci, outer)
 		var rng := RandomNumberGenerator.new()
 		rng.seed = seed
@@ -132,7 +141,6 @@ class StickyNote extends PanelContainer:
 		)
 
 	func _draw() -> void:
-		var UiKit = load("res://ui_kit.gd")
 		var ci := get_canvas_item()
 		UiKit.box(color, 2, 10, Vector2(4, 8)).draw(ci, Rect2(Vector2.ZERO, size))
 		# A darker band where the glue strip is, and a lifted corner.
@@ -159,10 +167,7 @@ class Stamp extends Button:
 	var _press := 0.0
 
 	func _init() -> void:
-		for style in ["normal", "hover", "pressed", "disabled", "focus", "hover_pressed"]:
-			add_theme_stylebox_override(style, StyleBoxEmpty.new())
-		for color in ["font_color", "font_hover_color", "font_pressed_color", "font_focus_color", "font_disabled_color", "font_hover_pressed_color"]:
-			add_theme_color_override(color, Color(0, 0, 0, 0))
+		UiKit.flatten(self)
 		custom_minimum_size.y = 60
 		mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
 
@@ -189,7 +194,6 @@ class Stamp extends Button:
 			queue_redraw()
 
 	func _draw() -> void:
-		var UiKit = load("res://ui_kit.gd")
 		var ci := get_canvas_item()
 		var grow := 1.0 + 0.05 * _hover - 0.07 * _press
 		draw_set_transform(size / 2.0, tilt * (1.0 + _hover * 0.6), Vector2(grow, grow))
@@ -223,10 +227,7 @@ class PenLink extends Button:
 			queue_redraw()
 
 	func _init() -> void:
-		for style in ["normal", "hover", "pressed", "disabled", "focus", "hover_pressed"]:
-			add_theme_stylebox_override(style, StyleBoxEmpty.new())
-		for color in ["font_color", "font_hover_color", "font_pressed_color", "font_focus_color", "font_disabled_color", "font_hover_pressed_color"]:
-			add_theme_color_override(color, Color(0, 0, 0, 0))
+		UiKit.flatten(self)
 		custom_minimum_size.y = 34
 		mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
 		mouse_entered.connect(queue_redraw)
@@ -260,10 +261,7 @@ class PenCheck extends CheckButton:
 	var font_size := 22
 
 	func _init() -> void:
-		for style in ["normal", "hover", "pressed", "disabled", "focus", "hover_pressed"]:
-			add_theme_stylebox_override(style, StyleBoxEmpty.new())
-		for color in ["font_color", "font_hover_color", "font_pressed_color", "font_focus_color", "font_disabled_color", "font_hover_pressed_color"]:
-			add_theme_color_override(color, Color(0, 0, 0, 0))
+		UiKit.flatten(self)
 		var blank := ImageTexture.create_from_image(Image.create(1, 1, false, Image.FORMAT_RGBA8))
 		for icon in ["checked", "unchecked", "checked_disabled", "unchecked_disabled", "checked_mirrored", "unchecked_mirrored"]:
 			add_theme_icon_override(icon, blank)
@@ -272,7 +270,6 @@ class PenCheck extends CheckButton:
 		toggled.connect(func(_on: bool) -> void: queue_redraw())
 
 	func _draw() -> void:
-		var UiKit = load("res://ui_kit.gd")
 		var font := get_theme_font("font", "Hand")
 		var square := Rect2(Vector2(4, size.y / 2.0 - 10), Vector2(20, 20))
 		draw_rect(square, UiKit.PEN, false, 2.0)
@@ -294,7 +291,6 @@ class RulerSlider extends HSlider:
 		mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
 
 	func _draw() -> void:
-		var UiKit = load("res://ui_kit.gd")
 		var ci := get_canvas_item()
 		var track := Rect2(Vector2(0, size.y / 2.0 - 10), Vector2(size.x, 20))
 		UiKit.box(Color("#e9d9a8"), 3, 2, Vector2(0, 2), 1, Color("#b89c5a")).draw(ci, track)
@@ -354,7 +350,6 @@ class Checklist extends Control:
 			queue_redraw()
 
 	func _draw() -> void:
-		var UiKit = load("res://ui_kit.gd")
 		var font := get_theme_font("font", "Hand")
 		var bob := sin(Time.get_ticks_msec() / 220.0) * 3.0
 		for i in items.size():
@@ -388,7 +383,6 @@ class PunchClock extends Control:
 			queue_redraw()
 
 	func _draw() -> void:
-		var UiKit = load("res://ui_kit.gd")
 		var ci := get_canvas_item()
 		UiKit.box(Color("#d9d4c5"), 10, 8, Vector2(3, 6), 2, Color("#9e9886")).draw(ci, Rect2(Vector2.ZERO, size))
 		var screen := Rect2(Vector2(12, 12), size - Vector2(24, 24))
@@ -423,7 +417,6 @@ class HazardTape extends Control:
 		visible = _t > 0.0
 
 	func _draw() -> void:
-		var UiKit = load("res://ui_kit.gd")
 		var eased := 1.0 - pow(1.0 - _t, 3.0)
 		var overshoot := sin(_t * PI) * 0.06 if shown else 0.0
 		var center := Vector2(size.x / 2.0, 70)
@@ -474,7 +467,6 @@ class Slip extends Control:
 			queue_redraw()
 
 	func _draw() -> void:
-		var UiKit = load("res://ui_kit.gd")
 		var font := get_theme_font("font", "Hand")
 		var width: float = UiKit.text_width(font, text, 28) + 70
 		var bounce := 1.0 - pow(1.0 - _t, 3.0) + sin(_t * PI) * 0.12
@@ -494,13 +486,11 @@ class LogoTape extends Control:
 		return Vector2(500, 200)
 
 	func _draw() -> void:
-		var UiKit = load("res://ui_kit.gd")
 		var font := get_theme_font("font", "Display")
 		_strip(font, Vector2(20, 22), "SMALL", -0.05, Color("#1f3b73"), 78)
 		_strip(font, Vector2(46, 110), "BUSINESS", 0.03, Color("#c8372c"), 64)
 
 	func _strip(font: Font, at: Vector2, word: String, angle: float, color: Color, size_px: int) -> void:
-		var UiKit = load("res://ui_kit.gd")
 		var spacing := size_px * 0.74
 		var width := spacing * word.length() + 50
 		draw_set_transform(at, angle, Vector2.ONE)
@@ -525,7 +515,6 @@ class KeyStrip extends Control:
 		return Vector2(560, 84)
 
 	func _draw() -> void:
-		var UiKit = load("res://ui_kit.gd")
 		var display := get_theme_font("font", "Display")
 		var hand := get_theme_font("font", "Hand")
 		var x := 0.0
@@ -562,7 +551,6 @@ class KeyPrompt extends Control:
 			queue_redraw()
 
 	func _draw() -> void:
-		var UiKit = load("res://ui_kit.gd")
 		var display := get_theme_font("font", "Display")
 		var scale := 0.85 + 0.15 * _t
 		var press := clampf(sin(Time.get_ticks_msec() / 260.0) * 2.0, 0.0, 1.0)
@@ -595,8 +583,7 @@ class Pointer extends Control:
 		draw_colored_polygon(PackedVector2Array([Vector2(26, 0), Vector2(-12, -18), Vector2(-4, 0), Vector2(-12, 18)]), Color(0, 0, 0, 0.35))
 		draw_colored_polygon(PackedVector2Array([Vector2(22, -2), Vector2(-14, -20), Vector2(-6, -2), Vector2(-14, 16)]), color)
 		draw_set_transform(target - Vector2.from_angle(angle) * 38.0, 0.0, Vector2.ONE)
-		var load_kit = load("res://ui_kit.gd")
-		load_kit.centered(self, hand, Vector2.ZERO, label, 24, color, 6, Color(0, 0, 0, 0.6))
+		UiKit.centered(self, hand, Vector2.ZERO, label, 24, color, 6, Color(0, 0, 0, 0.6))
 		draw_set_transform(Vector2.ZERO)
 
 	func _process(_delta: float) -> void:
@@ -626,7 +613,6 @@ class StampMark extends Control:
 			queue_redraw()
 
 	func _draw() -> void:
-		var UiKit = load("res://ui_kit.gd")
 		if _t < 0.25:
 			return
 		var k := clampf((_t - 0.25) / 0.3, 0.0, 1.0)
@@ -654,7 +640,6 @@ class Strip extends PanelContainer:
 		resized.connect(queue_redraw)
 
 	func _draw() -> void:
-		var UiKit = load("res://ui_kit.gd")
 		var rng := RandomNumberGenerator.new()
 		rng.seed = 11
 		var points := PackedVector2Array([Vector2(0, 0), Vector2(size.x, 2)])

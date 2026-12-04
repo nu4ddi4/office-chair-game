@@ -36,7 +36,6 @@ var sheet: PanelContainer
 var form: VBoxContainer
 var stamp_mark
 var hud: Control
-var hud_card: PanelContainer
 var stage_label: Label
 var objective: Label
 var coworker_label: Label
@@ -60,7 +59,6 @@ var port = "30820"
 var room = ""
 var screen = ""
 var history
-var key_visible := false
 
 var _sheet_slide := 1.0
 var _menu_time := 0.0
@@ -70,7 +68,6 @@ var _vignette_target := 0.0
 var _last_chase := -1
 var _settings_back := ""
 var _wait_dots: Label
-var _seat_labels: Array = []
 var _previews: Array = []
 var _preview_mode := ""
 var _preview_jump := 0.0
@@ -127,6 +124,7 @@ func configure(owner_node: Node3D) -> void:
 	sheet.anchor_left = 1.0
 	sheet.anchor_right = 1.0
 	sheet.custom_minimum_size.x = 500
+	sheet.offset_top = 36
 	form = VBoxContainer.new()
 	form.add_theme_constant_override("separation", 10)
 	sheet.add_child(form)
@@ -250,8 +248,7 @@ func _clear_form() -> void:
 		child.queue_free()
 	overlay.show()
 	stamp_mark.visible = false
-	logo.visible = screen in ["connect", "wait", "update", "settings"] and _preview_mode != "lobby"
-	_seat_labels.clear()
+	logo.visible = screen in ["connect", "wait", "update", "settings"] and _preview_mode == ""
 	_wait_dots = null
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 	# The clipboard slides in from the right with a little swing.
@@ -266,7 +263,6 @@ func show_connect(message: String) -> void:
 	_show_previews("")
 	_clear_form()
 	hud.hide()
-	key_visible = false
 	_title(form, "출입 신청서")
 	_label(form, "빈칸을 채우고 도장을 찍으면 입장합니다.", 22, MUTED)
 	var recent_box = VBoxContainer.new()
@@ -309,13 +305,12 @@ func show_connect(message: String) -> void:
 	key_input.placeholder_text = "받은 방 키나 접속 줄을 붙여 넣으세요"
 	key_stack.add_child(key_input)
 	reveal.toggled.connect(func(pressed: bool) -> void:
-		key_visible = pressed
 		key_input.secret = not pressed
 		play_sound("check")
 	)
 	paste_hint = _label(form, "", 22, ACCENT)
 	if not message.is_empty():
-		_label(form, message, 22, UiKit.RED_INK).autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		_label(form, message, 22, UiKit.RED_INK)
 	var join = func():
 		if fixed:
 			room = key_input.text.strip_edges()
@@ -433,7 +428,7 @@ func show_wait(message: String) -> void:
 	hud.hide()
 	_title(form, "서버에 연결 중")
 	_wait_dots = _label(form, "", 34, UiKit.RED_INK, "Display")
-	_label(form, message, 24, MUTED).autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_label(form, message, 24, MUTED)
 	_button(form, "연결 취소", session.leave_room, false, UiKit.RED_INK)
 
 func show_update(version: String, filename: String, required: bool, downloading: bool, directory: String, message := "", github_release := false) -> void:
@@ -444,7 +439,7 @@ func show_update(version: String, filename: String, required: bool, downloading:
 	_title(form, "업데이트 %s" % version)
 	_label(form, filename, 22, MUTED)
 	if not message.is_empty():
-		_label(form, message, 22, UiKit.RED_INK).autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		_label(form, message, 22, UiKit.RED_INK)
 	if downloading:
 		_label(form, "서버에서 다운로드 중입니다.", 24, MUTED)
 		_wait_dots = _label(form, "", 34, UiKit.RED_INK, "Display")
@@ -477,7 +472,7 @@ func show_lobby(participants: int) -> void:
 		dot.custom_minimum_size.x = 26
 		var filled := seat < participants
 		var text := "%dP · %s" % [seat + 1, "출근 완료" if filled else "빈자리"]
-		_seat_labels.append(_label(row, text, 28, INK if filled else Color(INK, 0.45)))
+		_label(row, text, 28, INK if filled else Color(INK, 0.45))
 	_label(form, "혼자 시작하거나 동료를 기다릴 수 있습니다.", 22, MUTED)
 	var start = _button(form, "탐험 시작", func(): session.request_expedition.rpc_id(1, session.expedition_id))
 	start.font_size = 30
@@ -628,10 +623,10 @@ func apply_quality() -> void:
 		return
 	var level: int = settings.quality
 	var viewport := get_viewport()
-	viewport.msaa_3d = Viewport.MSAA_2X if level == 2 else Viewport.MSAA_DISABLED
+	viewport.msaa_3d = Viewport.MSAA_4X if level == 2 else Viewport.MSAA_DISABLED
 	viewport.scaling_3d_scale = 0.75 if level == 0 else 1.0
 	RenderingServer.directional_shadow_atlas_set_size([1024, 2048, 4096][level], true)
-	RenderingServer.directional_soft_shadow_filter_set_quality([RenderingServer.SHADOW_QUALITY_SOFT_VERY_LOW, RenderingServer.SHADOW_QUALITY_SOFT_LOW, RenderingServer.SHADOW_QUALITY_SOFT_HIGH][level])
+	RenderingServer.directional_soft_shadow_filter_set_quality([RenderingServer.SHADOW_QUALITY_SOFT_VERY_LOW, RenderingServer.SHADOW_QUALITY_SOFT_LOW, RenderingServer.SHADOW_QUALITY_SOFT_MEDIUM][level])
 	for node in session.office.find_children("*", "WorldEnvironment", true, false):
 		var environment: Environment = node.environment
 		if environment == null:
@@ -663,11 +658,9 @@ func tick(delta: float) -> void:
 	_shake = maxf(0.0, _shake - delta * 1.8)
 	_marker_time += delta
 	if sheet != null:
-		var eased := _sheet_slide
-		sheet.offset_left = -sheet.custom_minimum_size.x - 64 + eased * 720.0
-		sheet.offset_right = -64 + eased * 720.0
-		sheet.offset_top = 36
-		sheet.rotation = deg_to_rad(-1.2) + eased * 0.12
+		sheet.offset_left = -sheet.custom_minimum_size.x - 64 + _sheet_slide * 720.0
+		sheet.offset_right = -64 + _sheet_slide * 720.0
+		sheet.rotation = deg_to_rad(-1.2) + _sheet_slide * 0.12
 		stamp_mark.position = sheet.position + Vector2(sheet.size.x - 190, 26)
 	if _wait_dots != null and is_instance_valid(_wait_dots):
 		_wait_dots.text = "●".repeat(1 + int(_menu_time * 3.0) % 3)
@@ -725,8 +718,6 @@ func _blended(target: Transform3D, delta: float) -> Transform3D:
 
 ## A big stamped word that slams onto the middle of the screen, then fades.
 func _pop(text: String) -> void:
-	if _pop_word == null:
-		return
 	_pop_word.text = text
 	_pop_word.visible = true
 	_pop_word.modulate.a = 1.0
@@ -745,8 +736,6 @@ func _pop(text: String) -> void:
 
 ## An ink blink over the screen while the runner is put back.
 func _flash_wipe() -> void:
-	if _wipe == null:
-		return
 	_wipe.modulate.a = 0.9
 	var tween := _wipe.create_tween()
 	tween.tween_property(_wipe, "modulate:a", 0.0, 0.55).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
@@ -774,7 +763,6 @@ func _build_hud() -> void:
 	card.rotation = -0.03
 	card.custom_minimum_size.x = 330
 	card.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	hud_card = card
 	var content = VBoxContainer.new()
 	content.add_theme_constant_override("separation", 2)
 	card.add_child(content)
@@ -1034,7 +1022,6 @@ func _show_previews(mode: String, count := 0) -> void:
 			runner.last_y = runner.position.y
 			_previews.append(runner)
 	_preview_mode = mode
-	logo.visible = mode == "" and screen in ["connect", "wait", "update", "settings"]
 
 func _update_previews(delta: float) -> void:
 	if _previews.is_empty():

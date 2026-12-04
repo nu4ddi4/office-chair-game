@@ -35,7 +35,6 @@ var streams: Dictionary = {}
 var counts: Dictionary = {}
 var players: Array[AudioStreamPlayer] = []
 var next := 0
-var enabled := true
 
 func _ready() -> void:
 	for i in range(POOL):
@@ -53,7 +52,7 @@ func _ready() -> void:
 
 func play(cue: String) -> bool:
 	counts[cue] = int(counts.get(cue, 0)) + 1
-	if not enabled or players.is_empty() or not streams.has(cue):
+	if players.is_empty() or not streams.has(cue):
 		return false
 	var player := players[next % players.size()]
 	next += 1
@@ -72,12 +71,7 @@ func _tone(from_hz: float, to_hz: float, seconds: float, amplitude: float) -> Au
 		var envelope := minf(1.0, t * 45.0) * pow(1.0 - t, 1.7)
 		var sample := (sin(phase) + 0.3 * sin(phase * 2.0)) * envelope * amplitude
 		data.encode_s16(i * 2, int(clampf(sample, -1.0, 1.0) * 32767.0))
-	var stream := AudioStreamWAV.new()
-	stream.format = AudioStreamWAV.FORMAT_16_BITS
-	stream.mix_rate = RATE
-	stream.stereo = false
-	stream.data = data
-	return stream
+	return _wav(data)
 
 func _noise(seed: int, seconds: float, amplitude: float, brightness: float, thump_hz: float) -> AudioStreamWAV:
 	var rng := RandomNumberGenerator.new()
@@ -96,6 +90,9 @@ func _noise(seed: int, seconds: float, amplitude: float, brightness: float, thum
 			phase += TAU * lerpf(thump_hz * 1.6, thump_hz, t) / RATE
 			sample += sin(phase) * pow(1.0 - t, 4.0) * 0.9
 		data.encode_s16(i * 2, int(clampf(sample * amplitude, -1.0, 1.0) * 32767.0))
+	return _wav(data)
+
+func _wav(data: PackedByteArray) -> AudioStreamWAV:
 	var stream := AudioStreamWAV.new()
 	stream.format = AudioStreamWAV.FORMAT_16_BITS
 	stream.mix_rate = RATE
