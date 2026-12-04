@@ -6,10 +6,30 @@ const Run = preload("res://run.gd")
 
 var errors := 0
 
+func _check_releases() -> void:
+	var Updates = preload("res://updates.gd")
+	var checksum := "sha256:" + "a".repeat(64)
+	var releases := [{
+		"draft": false,
+		"tag_name": "SmallBusiness-v0.3.4",
+		"assets": [
+			{"name": "TinyOffice-Linux.tar.gz", "size": 100, "digest": checksum, "state": "uploaded"},
+			{"name": "tiny-office_0.3.4_amd64.deb", "size": 110, "digest": checksum, "state": "uploaded"},
+			{"name": "TinyOffice-Windows.zip", "size": 120, "digest": checksum, "state": "uploaded"},
+		],
+	}]
+	var windows: Dictionary = Updates.release_offer(releases, "windows", "0.3.3")
+	var linux: Dictionary = Updates.release_offer(releases, "linux", "0.3.3")
+	_check(windows.get("asset", {}).get("file") == "TinyOffice-Windows.zip", "Windows gets the release ZIP")
+	_check(linux.get("asset", {}).get("file") == "tiny-office_0.3.4_amd64.deb", "Linux prefers the release DEB")
+	_check(Updates.release_offer(releases, "linux", "0.3.4").is_empty(), "installed releases are skipped")
+	_check(Updates.release_redirect(["Location: https://other.example/file"]).is_empty(), "untrusted download redirects are rejected")
+
 func _initialize() -> void:
 	_test.call_deferred()
 
 func _test() -> void:
+	_check_releases()
 	var game := Session.instantiate()
 	root.add_child(game)
 	game.set_physics_process(false)

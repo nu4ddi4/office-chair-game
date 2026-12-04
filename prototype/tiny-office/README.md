@@ -33,7 +33,7 @@ openssl rand -hex 18
 
 ### Debian 12 · Ubuntu 24.04 amd64
 
-`tiny-office_0.3.2_amd64.deb`와 `install-linux.sh`를 같은 폴더에 두고 실행합니다. 설치 스크립트가 APT로 필요한 패키지를 함께 설치합니다.
+`tiny-office_0.3.3_amd64.deb`와 `install-linux.sh`를 같은 폴더에 두고 실행합니다. 설치 스크립트가 APT로 필요한 패키지를 함께 설치합니다.
 
 ```sh
 sh ./install-linux.sh
@@ -43,11 +43,11 @@ sh ./install-linux.sh
 
 로컬 DEB에는 GNOME 소프트웨어에서 사용하는 한국어 이름과 요약, 아이콘과 AppStream 메타데이터가 포함됩니다. 설치 후 GNOME 소프트웨어의 **설치됨**에서 **스몰 비즈니스**의 앱 정보를 열 수 있습니다.
 
-탐험 버전 0.3.2는 게임 플레이 프로토콜 `tiny-office-5`를 사용합니다. 게임에서 호스트가 공유한 서버 주소, UDP 포트(기본값 `30820`)와 방 키를 입력합니다.
+탐험 버전 0.3.3의 배포용 클라이언트에서는 호스트가 공유한 방 키를 입력합니다. 개발용 실행에서는 서버 주소와 포트를 직접 선택할 수 있습니다.
 
 ### Cloudflare Tunnel을 통한 게임 접속
 
-서버 주소에 `wss://tinyoffice.feentn.com/play`를 넣고 방 키로 입장합니다. WebSocket은 0.3.2 이상 클라이언트에서 지원합니다.
+배포용 클라이언트는 `wss://tinyoffice.feentn.com/play`로 연결합니다. 방 키로 입장합니다.
 
 전용 서버 설정에서 `transport="websocket"`, `bind_address="127.0.0.1"`, `port=30821`을 지정합니다. Cloudflare Tunnel에서 같은 호스트의 두 공개 경로를 각각 로컬 서비스에 연결합니다.
 
@@ -57,6 +57,12 @@ sh ./install-linux.sh
 | `^/updates/` | `http://127.0.0.1:30822` |
 
 두 번째 서비스는 공개 배포 파일만 둔 디렉터리에서 HTTP로 파일을 제공합니다. 그 디렉터리의 `updates/0.3.2/`에 패키지를 두고 `[updates]`의 `base_url`을 `https://tinyoffice.feentn.com/updates/0.3.2`로 설정합니다. 서버 설정과 업데이트 목록은 공개 디렉터리 밖에 둡니다. Tunnel을 사용할 때는 공유기의 기존 UDP 포트포워딩을 제거합니다.
+
+### GitHub 릴리스에서 업데이트 받기
+
+0.3.3 이상 배포용 클라이언트는 시작할 때 공식 GitHub 릴리스를 확인합니다. 새 빌드가 있으면 접속 화면에서 내려받을 수 있습니다. Windows는 ZIP, Linux는 DEB 또는 Linux 압축본을 받습니다. 파일 크기와 GitHub가 제공한 SHA-256이 일치하면 다운로드 폴더에서 직접 설치할 수 있습니다. 확인에 실패해도 게임 접속은 계속 사용할 수 있습니다.
+
+관리자는 GitHub Actions의 **Test**를 실행할 때 **Publish all SMALL BUSINESS packages to a new prerelease**를 선택해 한 번에 빌드·검사·게시할 수 있습니다. `project.godot`에 새 버전을 먼저 지정합니다. 릴리스에는 Windows·Linux 클라이언트와 전용 서버가 들어갑니다. 서버 업데이트는 운영자가 설치합니다.
 
 ### 서버에서 업데이트 받기
 
@@ -69,7 +75,7 @@ sh ./install-linux.sh
 #### 서버에서 설치 파일 배포하기
 
 1. `build.py --deb`로 서버와 클라이언트를 함께 빌드합니다. `dist/client-updates.json`은 해당 빌드의 대상별 파일명, 크기, SHA-256을 담습니다.
-2. HTTPS 웹 서버의 버전별 폴더에 `TinyOffice-Windows.zip`과 Linux용 패키지를 올립니다. DEB를 만들었다면 `tiny-office_0.3.2_amd64.deb`, 압축본만 만들었다면 `TinyOffice-Linux.tar.gz`를 올립니다. 버전 경로의 파일은 같은 이름으로 덮어쓰지 않습니다.
+2. HTTPS 웹 서버의 버전별 폴더에 `TinyOffice-Windows.zip`과 Linux용 패키지를 올립니다. DEB를 만들었다면 `tiny-office_0.3.3_amd64.deb`, 압축본만 만들었다면 `TinyOffice-Linux.tar.gz`를 올립니다. 버전 경로의 파일은 같은 이름으로 덮어쓰지 않습니다.
 3. 같은 빌드의 `client-updates.json`을 전용 서버가 읽을 수 있는 곳으로 복사하고 `server.cfg`에 아래 항목을 추가합니다.
 
 ```ini
@@ -82,7 +88,7 @@ HTTPS 주소는 파일을 직접 내려주는 주소를 사용합니다. 업데�
 
 ### 접속 정보 다시 입력하지 않기
 
-접속을 마친 방은 클라이언트가 기억합니다.
+배포용 클라이언트는 지정 서버에서 마지막으로 사용한 방 키를 기억합니다. 개발용 실행에서는 다음과 같이 접속한 방을 기억합니다.
 
 - 다음 실행 때 가장 최근에 접속한 방의 주소·포트·방 키가 미리 채워집니다. 최근 세 곳까지 **최근 접속** 목록에 남고, 한 번 누르면 그 값으로 채워집니다. **기록 지우기**로 저장된 목록을 지울 수 있습니다.
 - 친구가 `1.2.3.4:30820 방키`처럼 한 줄로 알려 주면 복사한 뒤 **한 줄 붙여넣기**를 누릅니다. 주소·포트·방 키가 한 번에 채워지며, 공백·줄바꿈·쉼표 구분과 `tinyoffice://` 같은 접두사도 같은 방식으로 읽습니다. 방 키 칸에 그 줄을 그대로 붙여 넣고 **방 입장**을 눌러도 됩니다.

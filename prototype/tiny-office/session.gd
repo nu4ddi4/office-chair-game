@@ -5,6 +5,7 @@ const Runner = preload("res://runner.gd")
 const Run = preload("res://run.gd")
 const View = preload("res://view.gd")
 const ConnectHistory = preload("res://connect_history.gd")
+const PUBLIC_SERVER := "wss://tinyoffice.feentn.com/play"
 const PROTOCOL = "tiny-office-5"
 const Updates = preload("res://updates.gd")
 const LEGACY_PROTOCOLS := ["tiny-office-4", "tiny-office-3", "tiny-office-2", "tiny-office-1"]
@@ -33,6 +34,9 @@ var auth_nonces: Dictionary = {}
 var update_base := ""
 var update_assets: Dictionary = {}
 var update_offer: Dictionary = {}
+var release_offer: Dictionary = {}
+var from_release := false
+var release_redirected := false
 var update_required := false
 var skip_update_once := false
 var auth_binding := PackedByteArray()
@@ -79,6 +83,8 @@ func _ready() -> void:
 	view = View.new()
 	add_child(view)
 	view.configure(self)
+	if uses_public_server():
+		_check_release()
 	multiplayer.connected_to_server.connect(func():
 		if not playing:
 			view.show_wait("방 정보를 받는 중입니다.")
@@ -86,6 +92,35 @@ func _ready() -> void:
 	)
 	multiplayer.connection_failed.connect(_connection_lost.bind("서버에 접속하지 못했습니다. 주소와 방 키를 확인해 주세요."))
 	multiplayer.server_disconnected.connect(_connection_lost.bind("서버 연결이 끝났습니다."))
+
+func uses_public_server() -> bool:
+	return not OS.has_feature("editor")
+
+func _check_release() -> void:
+	var target := Updates.platform()
+	if target.is_empty():
+		return
+	var request := HTTPRequest.new()
+	add_child(request)
+	request.timeout = 8.0
+	request.max_redirects = 0
+	request.body_size_limit = 524288
+	request.request_completed.connect(func(result, status, _headers, body):
+		request.queue_free()
+		if result == HTTPRequest.RESULT_SUCCESS and status == 200:
+			release_offer = Updates.release_offer(JSON.parse_string(body.get_string_from_utf8()), target, _build_version())
+			view.set_release_offer(str(release_offer.get("version", "")))
+	, CONNECT_ONE_SHOT)
+	if request.request(Updates.RELEASE_API, ["Accept: application/vnd.github+json"]) != OK:
+		request.queue_free()
+
+func show_release_update() -> void:
+	if release_offer.is_empty() or view.screen != "connect":
+		return
+	update_offer = release_offer.duplicate(true)
+	update_required = false
+	from_release = true
+	view.show_update(update_offer.version, update_offer.asset.file, false, false, "", "", true)
 
 func _install_controls() -> void:
 	var keys = {&"forward": KEY_W, &"back": KEY_S, &"left": KEY_A, &"right": KEY_D, &"jump": KEY_SPACE, &"interact": KEY_E, &"camera": KEY_V}
@@ -167,6 +202,9 @@ func valid_key(value: String) -> bool:
 	return true
 
 func connect_room(address: String, port: int, key: String, skip_offer := false) -> void:
+	if uses_public_server():
+		address = PUBLIC_SERVER
+		port = 443
 	var websocket := ConnectHistory.is_websocket(address)
 	if address.is_empty() or (not websocket and (port < 1 or port > 65535)) or not valid_key(key):
 		view.show_connect("서버 주소와 16~64자 방 키를 확인해 주세요.")
@@ -176,6 +214,7 @@ func connect_room(address: String, port: int, key: String, skip_offer := false) 
 		return
 	_close_connection()
 	update_offer.clear()
+	from_release = false
 	update_required = false
 	skip_update_once = skip_offer
 	room_key = key
@@ -405,8 +444,9 @@ func download_update() -> void:
 		return
 	var destination: String = directory.path_join(asset.file)
 	if _valid_download(destination, asset):
-		view.show_update(update_offer.version, asset.file, update_required, false, directory)
+		view.show_update(update_offer.version, asset.file, update_required, false, directory, "", from_release)
 		return
+	release_redirected = false
 	partial_path = destination + "." + crypto.generate_random_bytes(8).hex_encode() + ".part"
 	update_request = HTTPRequest.new()
 	add_child(update_request)
@@ -414,16 +454,23 @@ func download_update() -> void:
 	update_request.max_redirects = 0
 	update_request.body_size_limit = int(asset.size)
 	update_request.download_file = partial_path
-	update_request.request_completed.connect(_download_finished.bind(destination, directory), CONNECT_ONE_SHOT)
-	view.show_update(update_offer.version, asset.file, update_required, true, "")
-	if update_request.request(asset.base_url.path_join(asset.file)) != OK:
+	update_request.request_completed.connect(_download_finished.bind(destination, directory))
+	view.show_update(update_offer.version, asset.file, update_required, true, "", "", from_release)
+	var url: String = asset.url if from_release else asset.base_url.path_join(asset.file)
+	if update_request.request(url) != OK:
 		_update_download_failed("업데이트 서버에 연결할 수 없습니다.")
 
 func _valid_download(path: String, asset: Dictionary) -> bool:
 	var file := FileAccess.open(path, FileAccess.READ)
 	return file != null and file.get_length() == int(asset.size) and FileAccess.get_sha256(path) == asset.sha256
 
-func _download_finished(result: int, status: int, _headers: PackedStringArray, _body: PackedByteArray, destination: String, directory: String) -> void:
+func _download_finished(result: int, status: int, headers: PackedStringArray, _body: PackedByteArray, destination: String, directory: String) -> void:
+	if from_release and not release_redirected and result == HTTPRequest.RESULT_SUCCESS and status in [301, 302, 303, 307, 308]:
+		var redirect := Updates.release_redirect(headers)
+		if not redirect.is_empty():
+			release_redirected = true
+			if update_request.request(redirect) == OK:
+				return
 	var asset: Dictionary = update_offer.asset
 	if result != HTTPRequest.RESULT_SUCCESS or status != 200 or not _valid_download(partial_path, asset):
 		_update_download_failed("다운로드에 실패했거나 파일 검증을 통과하지 못했습니다.")
@@ -432,11 +479,11 @@ func _download_finished(result: int, status: int, _headers: PackedStringArray, _
 		_update_download_failed("검증한 파일을 저장할 수 없습니다.")
 		return
 	_clear_download()
-	view.show_update(update_offer.version, asset.file, update_required, false, directory)
+	view.show_update(update_offer.version, asset.file, update_required, false, directory, "", from_release)
 
 func _update_download_failed(message: String) -> void:
 	_clear_download()
-	view.show_update(update_offer.version, update_offer.asset.file, update_required, false, "", message)
+	view.show_update(update_offer.version, update_offer.asset.file, update_required, false, "", message, from_release)
 
 func _clear_download() -> void:
 	if update_request != null:

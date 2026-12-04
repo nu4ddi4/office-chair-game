@@ -37,6 +37,7 @@ var screen = ""
 var history
 var key_visible := false
 var paste_hint: Label
+var release_button: Button
 
 func configure(owner_node: Node3D) -> void:
 	session = owner_node
@@ -73,6 +74,11 @@ func configure(owner_node: Node3D) -> void:
 	sheet.add_child(form)
 	history = session.get("client_history")
 	var last: Dictionary = history.latest() if history != null else {}
+	if session.uses_public_server():
+		address = session.PUBLIC_SERVER
+		port = "443"
+		if last.get("address") != address:
+			last.clear()
 	if not last.is_empty():
 		address = str(last["address"])
 		port = str(int(last["port"]))
@@ -164,6 +170,8 @@ func show_connect(message: String) -> void:
 	var port_input = _field(row, "UDP 포트", port, 5)
 	port_input.name = "PortField"
 	port_input.custom_minimum_size.x = 88
+	var fixed: bool = session.uses_public_server()
+	row.visible = not fixed
 	var update_port = func(): port_input.get_parent().visible = not ConnectHistory.is_websocket(host_input.text.strip_edges())
 	host_input.text_changed.connect(func(_value): update_port.call())
 	var key_stack = VBoxContainer.new()
@@ -196,6 +204,10 @@ func show_connect(message: String) -> void:
 	if not message.is_empty():
 		_label(form, message, 14, Color("#a94d30")).autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	var join = func():
+		if fixed:
+			room = key_input.text.strip_edges()
+			session.connect_room(address, 443, room)
+			return
 		var values := _connection_values(host_input.text, port_input.text, key_input.text)
 		address = str(values["address"])
 		port = str(values["port"])
@@ -209,10 +221,22 @@ func show_connect(message: String) -> void:
 	var paste = _button(actions, "한 줄 붙여넣기", func(): _use_pasted(DisplayServer.clipboard_get(), host_input, port_input, key_input))
 	paste.name = "PasteButton"
 	paste.custom_minimum_size.x = 132
-	_render_recent(recent_box, host_input, port_input, key_input)
-	update_port.call()
+	paste.visible = not fixed
+	if not fixed:
+		_render_recent(recent_box, host_input, port_input, key_input)
+		update_port.call()
+	release_button = _button(form, "", session.show_release_update)
+	set_release_offer(str(session.release_offer.get("version", "")))
 	key_input.text_submitted.connect(func(_value): join.call())
-	host_input.grab_focus()
+	if fixed:
+		key_input.grab_focus()
+	else:
+		host_input.grab_focus()
+
+func set_release_offer(version: String) -> void:
+	if screen == "connect" and is_instance_valid(release_button):
+		release_button.visible = not version.is_empty()
+		release_button.text = "새 버전 %s 받기" % version
 
 ## The address, port and key the join button uses.
 ##
@@ -300,7 +324,7 @@ func show_wait(message: String) -> void:
 	_label(form, message, 16, MUTED).autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_button(form, "연결 취소", session.leave_room)
 
-func show_update(version: String, filename: String, required: bool, downloading: bool, directory: String, message := "") -> void:
+func show_update(version: String, filename: String, required: bool, downloading: bool, directory: String, message := "", github_release := false) -> void:
 	screen = "update"
 	_clear_form()
 	hud.hide()
@@ -312,12 +336,14 @@ func show_update(version: String, filename: String, required: bool, downloading:
 		_label(form, "서버에서 다운로드 중입니다.", 16, MUTED)
 	elif directory.is_empty():
 		var detail := "이 방에 참가하려면 업데이트가 필요합니다." if required else "이 방에서 새 버전을 받을 수 있습니다."
+		if github_release:
+			detail = "GitHub에서 새 버전을 받을 수 있습니다."
 		_label(form, detail, 16, MUTED)
 		_button(form, "업데이트 받기", session.download_update)
 	else:
 		_label(form, "검증한 설치 파일을 저장했습니다.", 16, MUTED)
 		_button(form, "다운로드 폴더 열기", func(): OS.shell_open(ProjectSettings.globalize_path(directory)))
-	if not required and not downloading:
+	if not required and not downloading and not github_release:
 		_button(form, "현재 버전으로 참가", session.skip_update)
 	_button(form, "돌아가기", session.dismiss_update)
 

@@ -97,3 +97,47 @@ static func unpack(crypto: Crypto, key: String, context: String, binding: Packed
 	if not fields is Array or fields.size() != field_count:
 		return []
 	return fields
+
+const RELEASE_API := "https://api.github.com/repos/nu4ddi4/small-business/releases?per_page=20"
+const RELEASE_TAG := "SmallBusiness-v"
+const RELEASE_DOWNLOAD := "https://github.com/nu4ddi4/small-business/releases/download/"
+
+static func release_offer(releases: Variant, target: String, current: String) -> Dictionary:
+	if not releases is Array:
+		return {}
+	var offer := {}
+	for release in releases:
+		if not release is Dictionary or release.get("draft") != false:
+			continue
+		var tag: String = str(release.get("tag_name", ""))
+		if not tag.begins_with(RELEASE_TAG) or not release.get("assets") is Array:
+			continue
+		var version := tag.trim_prefix(RELEASE_TAG)
+		if not newer(version, str(offer.get("version", current))):
+			continue
+		var best := {}
+		for candidate in release.assets:
+			if not candidate is Dictionary or candidate.get("state") != "uploaded":
+				continue
+			var digest := str(candidate.get("digest", ""))
+			if not digest.begins_with("sha256:"):
+				continue
+			var asset := {"file": candidate.get("name"), "size": candidate.get("size"), "sha256": digest.trim_prefix("sha256:")}
+			if not valid_asset(asset, target, version):
+				continue
+			asset["url"] = RELEASE_DOWNLOAD + tag + "/" + asset.file
+			if best.is_empty() or asset.file.ends_with(".deb"):
+				best = asset
+		if not best.is_empty():
+			offer = {"version": version, "asset": best}
+	return offer
+
+static func release_redirect(headers: PackedStringArray) -> String:
+	for header in headers:
+		var split := header.split(":", true, 1)
+		if split.size() != 2 or split[0].to_lower() != "location":
+			continue
+		var url := split[1].strip_edges()
+		if url.begins_with("https://release-assets.githubusercontent.com/") and not url.contains("\\"):
+			return url
+	return ""

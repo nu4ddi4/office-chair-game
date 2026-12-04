@@ -6,6 +6,11 @@ on:
     branches: [main]
     types: [opened, synchronize, reopened, ready_for_review]
   workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish all SMALL BUSINESS packages to a new prerelease
+        type: boolean
+        default: false
 permissions:
   contents: read
 concurrency:
@@ -58,3 +63,29 @@ jobs:
           path: prototype/tiny-office/dist/
           if-no-files-found: error
           retention-days: 14
+  publish:
+    if: github.event_name == 'workflow_dispatch' && inputs.publish
+    needs: test
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: TinyOffice-packages
+          path: release-packages
+      - name: Publish the verified packages
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(sed -n 's/^config\/version="\([0-9]\+\.[0-9]\+\.[0-9]\+\)"$/\1/p' prototype/tiny-office/project.godot)
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          cd release-packages
+          sha256sum -c SHA256SUMS.txt
+          gh release create "SmallBusiness-v$version" --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" --title "SMALL BUSINESS $version" \
+            --notes "Windows x64, Debian/Ubuntu amd64, Linux amd64 and dedicated server." \
+            --prerelease --latest=false ./*
