@@ -24,7 +24,7 @@ var fullscreen := false
 var quality := default_quality()
 var best_seconds := 0
 ## Voice chat: 0 off, 1 push-to-talk (T), 2 automatic voice detection.
-var voice_mode := 1
+var voice_mode := 0
 ## Headphones need no echo cancellation; with speakers the coworker's voice is removed from the mic.
 var voice_headphones := false
 ## Voice detection follows the room's noise when automatic, otherwise this microphone level.

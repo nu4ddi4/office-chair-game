@@ -8,9 +8,9 @@ const ConnectHistory = preload("res://connect_history.gd")
 const Voice = preload("res://voice.gd")
 const Room = preload("res://room.gd")
 const PUBLIC_SERVER := "wss://tinyoffice.feentn.com/play"
-const PROTOCOL = "tiny-office-6"
+const PROTOCOL = "tiny-office-7"
 const Updates = preload("res://updates.gd")
-const LEGACY_PROTOCOLS := ["tiny-office-5", "tiny-office-4", "tiny-office-3", "tiny-office-2", "tiny-office-1"]
+const LEGACY_PROTOCOLS := ["tiny-office-6", "tiny-office-5", "tiny-office-4", "tiny-office-3", "tiny-office-2", "tiny-office-1"]
 const CLIENT_AUTH := "tiny-office-update-client-1"
 const SERVER_AUTH := "tiny-office-update-server-1"
 const DEFAULT_PORT = 30820
@@ -36,10 +36,15 @@ const OPEN_KEY := "tiny-office-open-server"
 const CODE_LETTERS := "ABCDEFGHJKMNPQRSTUVWXYZ23456789"
 const CODE_LENGTH := 6
 const DEFAULT_MAX_ROOMS := 32
-## An emptied room waits this long for a player coming back before it closes.
-const ROOM_GRACE := 60.0
 ## Wrong codes one connection may try before it is shown the door.
 const CODE_TRIES := 8
+const JOIN_BURST := 24.0
+const JOIN_REFILL := 5.0
+const CREATE_BURST := 8.0
+const CREATE_REFILL := 0.5
+const ADMISSION_TIMEOUT_MS := 10000
+const MAX_AUTHENTICATING := 16
+const TICKET_BYTES := 32
 ## After a dropped connection the client keeps trying the same room for this long. A server that
 ## has not noticed the drop yet still holds the old seat, so this outlasts its peer timeout.
 const REJOIN_SECONDS := 45.0
@@ -56,12 +61,15 @@ var room_key = ""
 var rooms: Dictionary = {}
 var peer_rooms: Dictionary = {}
 var code_misses: Dictionary = {}
+var admission_deadlines: Dictionary = {}
+var join_budget := JOIN_BURST
+var create_budget := CREATE_BURST
+var budget_updated_ms := Time.get_ticks_msec()
 var max_rooms := DEFAULT_MAX_ROOMS
 var longest_step_usec := 0
 var server_frame := 0
 ## Client: the room this client is in, and the code it asked for ("" makes a new room).
 var room_code := ""
-var pending_code := ""
 var auth_nonces: Dictionary = {}
 var update_base := ""
 var update_assets: Dictionary = {}
@@ -135,9 +143,11 @@ func _ready() -> void:
 		_check_release()
 	multiplayer.connected_to_server.connect(func():
 		_keep_unreliable(1)
-		if not playing:
+		if rejoin_left > 0.0:
+			view.show_rejoin()
+		elif not playing:
 			view.show_wait("방 정보를 받는 중입니다.")
-		enter_room.rpc_id(1, pending_code)
+		enter_room.rpc_id(1, pending_connect.get("code", ""), pending_connect.get("ticket", ""))
 	)
 	multiplayer.connection_failed.connect(func() -> void:
 		if rejoin_left > 0.0:
@@ -267,7 +277,7 @@ func valid_key(value: String) -> bool:
 
 ## Connects to a server and then makes a new room (empty code) or enters the room with `code`.
 ## An empty key is for an open server: every copy of the game shares that one.
-func connect_room(address: String, port: int, key: String, skip_offer := false, code := "") -> void:
+func connect_room(address: String, port: int, key: String, skip_offer := false, code := "", ticket := "") -> void:
 	if uses_public_server():
 		address = PUBLIC_SERVER
 		port = 443
@@ -277,7 +287,6 @@ func connect_room(address: String, port: int, key: String, skip_offer := false, 
 	if not code.is_empty() and clean_code(code).is_empty():
 		view.show_connect("방 코드는 영문과 숫자 6자리입니다.")
 		return
-	pending_code = clean_code(code)
 	var websocket := ConnectHistory.is_websocket(address)
 	if address.is_empty() or (not websocket and (port < 1 or port > 65535)) or not valid_key(key):
 		view.show_connect("서버 주소와 16~64자 방 키를 확인해 주세요.")
@@ -308,7 +317,7 @@ func connect_room(address: String, port: int, key: String, skip_offer := false, 
 	if err != OK:
 		view.show_connect("연결을 시작할 수 없습니다. " + error_string(err))
 		return
-	pending_connect = {"address": address, "port": port, "key": key, "code": pending_code}
+	pending_connect = {"address": address, "port": port, "key": key, "code": clean_code(code), "ticket": ticket}
 	multiplayer.multiplayer_peer = endpoint
 	view.show_wait("서버에 연결하는 중입니다.")
 
@@ -384,7 +393,8 @@ func _authenticating(id: int) -> void:
 		websocket.get_peer(id).heartbeat_interval = 20
 	_keep_unreliable(id)
 	if server_mode:
-		if peer_rooms.size() >= max_rooms * 2 + 8 or auth_nonces.size() >= 16:
+		var authenticating: int = multiplayer.get_authenticating_peers().size()
+		if authenticating > MAX_AUTHENTICATING or multiplayer.get_peers().size() + authenticating > max_rooms * 2 + MAX_AUTHENTICATING:
 			multiplayer.disconnect_peer.call_deferred(id)
 			return
 		var prefix := Updates.CHALLENGE_PREFIX.to_ascii_buffer()
@@ -407,61 +417,104 @@ func _client_auth_failed() -> void:
 func _peer_joined(id: int) -> void:
 	if not server_mode:
 		return
+	admission_deadlines[id] = Time.get_ticks_msec() + ADMISSION_TIMEOUT_MS
 	print("TINY_OFFICE_JOIN players=%d" % multiplayer.get_peers().size())
 
 func _peer_left(id: int) -> void:
 	if not server_mode:
 		return
 	auth_nonces.erase(id)
+	admission_deadlines.erase(id)
 	voice_allowance.erase(id)
 	code_misses.erase(id)
 	signal_times.erase("ping%d" % id)
 	signal_times.erase("gesture%d" % id)
-	var room = peer_rooms.get(id)
-	peer_rooms.erase(id)
-	if room != null:
-		room.remove_peer(id)
+	_remove_from_room(id, Time.get_ticks_msec() + int(REJOIN_SECONDS * 1000.0))
 	print("TINY_OFFICE_LEAVE players=%d" % peer_rooms.size())
 
-## Makes a room (empty code) or enters the room with this code. A connection is in one room at most.
+## An invite opens a free seat. Only the ticket from the original visit opens a reserved seat.
 @rpc("any_peer", "call_remote", "reliable")
-func enter_room(code) -> void:
-	if not server_mode or not code is String:
+func enter_room(code, ticket) -> void:
+	if not server_mode or not code is String or not ticket is String:
 		return
 	var sender := multiplayer.get_remote_sender_id()
-	if peer_rooms.has(sender):
-		var current = peer_rooms[sender]
-		current.send_status_to(sender)
+	if not admission_deadlines.has(sender):
 		return
-	var room
+	var now := Time.get_ticks_msec()
+	var room = rooms.get(clean_code(code))
+	if not ticket.is_empty():
+		if room != null and ticket.length() == TICKET_BYTES * 2:
+			room.expire_reservations(now)
+			if room.reservations.has(ticket):
+				_admit(sender, room, room.reservations[ticket].seat, ticket)
+				return
+			if ticket in room.peer_tickets.values():
+				room_refused.rpc_id(sender, "이전 연결이 끝나기를 기다리는 중입니다.", true)
+				return
+		room_refused.rpc_id(sender, "예약된 자리를 찾을 수 없습니다. 방 코드로 다시 참가해 주세요.")
+		return
+
+	if not _take_admission_budget(code.is_empty(), now):
+		room_refused.rpc_id(sender, "서버에 접속 요청이 많습니다. 잠시 뒤 다시 시도해 주세요.")
+		return
 	if code.is_empty():
 		if rooms.size() >= max_rooms:
 			room_refused.rpc_id(sender, "서버의 방이 모두 찼습니다. 잠시 뒤 다시 시도해 주세요.")
 			return
-		room = _open_room()
+	elif room == null:
+		var misses: int = code_misses.get(sender, 0) + 1
+		code_misses[sender] = misses
+		room_refused.rpc_id(sender, "방 코드를 찾을 수 없습니다. 코드를 다시 확인해 주세요.")
+		if misses >= CODE_TRIES:
+			multiplayer.disconnect_peer.call_deferred(sender)
+		return
 	else:
-		room = rooms.get(clean_code(code))
-		if room == null:
-			var misses: int = code_misses.get(sender, 0) + 1
-			code_misses[sender] = misses
-			room_refused.rpc_id(sender, "방 코드를 찾을 수 없습니다. 코드를 다시 확인해 주세요.")
-			if misses >= CODE_TRIES:
-				multiplayer.disconnect_peer.call_deferred(sender)
+		room.expire_reservations(now)
+		if room.peer_ids.is_empty() or room.full():
+			room_refused.rpc_id(sender, "지금은 이 방에 빈자리가 없습니다.")
 			return
-		if room.full():
-			room_refused.rpc_id(sender, "방이 가득 찼습니다.")
-			return
+	var new_ticket := crypto.generate_random_bytes(TICKET_BYTES)
+	if new_ticket.size() != TICKET_BYTES:
+		room_refused.rpc_id(sender, "방에 들어갈 수 없습니다. 잠시 뒤 다시 시도해 주세요.")
+		return
+	if room == null:
+		room = _open_room()
+	_admit(sender, room, room.open_seat(), new_ticket.hex_encode())
+
+## The tunnel origin shares one address. These budgets persist across transport connections.
+func _take_admission_budget(creating: bool, now: int) -> bool:
+	var elapsed := float(now - budget_updated_ms) / 1000.0
+	budget_updated_ms = now
+	join_budget = minf(JOIN_BURST, join_budget + elapsed * JOIN_REFILL)
+	create_budget = minf(CREATE_BURST, create_budget + elapsed * CREATE_REFILL)
+	if creating:
+		if create_budget < 1.0:
+			return false
+		create_budget -= 1.0
+	else:
+		if join_budget < 1.0:
+			return false
+		join_budget -= 1.0
+	return true
+
+func _admit(sender: int, room, seat: int, ticket: String) -> void:
+	admission_deadlines.erase(sender)
+	code_misses.erase(sender)
 	peer_rooms[sender] = room
-	room_entered.rpc_id(sender, room.code)
-	room.add_peer(sender)
-	print("TINY_OFFICE_ROOM %s players=%d rooms=%d" % [room.code, room.peer_ids.size(), rooms.size()])
+	room_entered.rpc_id(sender, room.code, ticket)
+	room.add_peer(sender, seat, ticket)
+	print("TINY_OFFICE_ROOM players=%d rooms=%d" % [room.peer_ids.size(), rooms.size()])
 
 ## Uppercase, without the hyphen or spaces players may type.
 static func clean_code(code: String) -> String:
+	if code.length() > 32:
+		return ""
 	var result := ""
 	for character in code.to_upper():
 		if character in CODE_LETTERS:
 			result += character
+		elif character != "-" and character != " ":
+			return ""
 	return result if result.length() == CODE_LENGTH else ""
 
 ## "K7P2QX" shown as "K7P-2QX".
@@ -476,7 +529,6 @@ func _open_room():
 		for value in bytes:
 			code += CODE_LETTERS[value % CODE_LETTERS.length()]
 	var room = Room.new()
-	room.name = "Room" + code
 	room.code = code
 	room.session = self
 	add_child(room)
@@ -485,18 +537,45 @@ func _open_room():
 
 func _close_room(room) -> void:
 	rooms.erase(room.code)
-	print("TINY_OFFICE_ROOM_CLOSED %s rooms=%d" % [room.code, rooms.size()])
+	print("TINY_OFFICE_ROOM_CLOSED rooms=%d" % rooms.size())
 	room.queue_free()
 
 @rpc("authority", "call_remote", "reliable")
-func room_entered(code: String) -> void:
+func room_entered(code: String, ticket: String) -> void:
 	room_code = code
+	pending_connect["ticket"] = ticket
 
 @rpc("authority", "call_remote", "reliable")
-func room_refused(reason: String) -> void:
-	_connection_lost(reason)
+func room_refused(reason: String, retry := false) -> void:
+	if retry and rejoin_left > 0.0:
+		_retry_rejoin.call_deferred()
+	else:
+		_connection_lost.call_deferred(reason)
+
+func _remove_from_room(id: int, reserve_until: int) -> void:
+	var room = peer_rooms.get(id)
+	if room == null:
+		return
+	peer_rooms.erase(id)
+	room.remove_peer(id, reserve_until)
+	if room.peer_ids.is_empty() and room.reservations.is_empty():
+		_close_room(room)
+
+@rpc("any_peer", "call_remote", "reliable")
+func leave_room_request() -> void:
+	if server_mode:
+		var sender := multiplayer.get_remote_sender_id()
+		_remove_from_room(sender, 0)
+		multiplayer.disconnect_peer.call_deferred(sender)
 
 func leave_room() -> void:
+	var connection = multiplayer.multiplayer_peer
+	if not _last_room.is_empty() and pending_connect.is_empty() and connection != null and connection.get_connection_status() == MultiplayerPeer.CONNECTION_CONNECTED:
+		leave_room_request.rpc_id(1)
+		if connection is ENetMultiplayerPeer:
+			connection.host.flush()
+		elif connection is WebSocketMultiplayerPeer:
+			connection.get_peer(1).poll()
 	_connection_lost("연결을 종료했습니다.")
 
 ## The server went quiet or closed the link. A client that was in a room tries to get back in:
@@ -505,7 +584,7 @@ func _server_dropped() -> void:
 	if rejoin_left > 0.0:
 		_retry_rejoin()
 		return
-	if _last_room.is_empty():
+	if str(_last_room.get("ticket", "")).is_empty():
 		_connection_lost("서버 연결이 끝났습니다.")
 		return
 	_close_connection()
@@ -534,7 +613,7 @@ func _step_rejoin(delta: float) -> void:
 		return
 	if multiplayer.multiplayer_peer != null:
 		_rejoin_attempt += delta
-		if _rejoin_attempt > REJOIN_ATTEMPT and multiplayer.multiplayer_peer.get_connection_status() != MultiplayerPeer.CONNECTION_CONNECTED:
+		if _rejoin_attempt > REJOIN_ATTEMPT:
 			_retry_rejoin()
 		return
 	_rejoin_wait -= delta
@@ -542,7 +621,7 @@ func _step_rejoin(delta: float) -> void:
 		return
 	rejoin_tries += 1
 	var room := _last_room
-	connect_room(str(room["address"]), int(room["port"]), str(room["key"]), true, str(room.get("code", "")))
+	connect_room(room.address, room.port, room.key, true, room.code, room.ticket)
 	if rejoin_left > 0.0:
 		view.show_rejoin()
 
@@ -614,7 +693,7 @@ func skip_update() -> void:
 	if pending_connect.is_empty() or update_required:
 		return
 	var room := pending_connect.duplicate()
-	connect_room(room.address, room.port, room.key, true, str(room.get("code", "")))
+	connect_room(room.address, room.port, room.key, true, room.code, room.ticket)
 
 func download_update() -> void:
 	if update_offer.is_empty() or update_request != null:
@@ -928,12 +1007,17 @@ func _physics_process(delta: float) -> void:
 ## Every room's tick, then rooms that stayed empty past the grace period close.
 func _server_step(delta: float) -> void:
 	var started_usec := Time.get_ticks_usec()
+	var now := Time.get_ticks_msec()
+	for id in admission_deadlines.keys():
+		if admission_deadlines[id] <= now:
+			admission_deadlines.erase(id)
+			multiplayer.disconnect_peer(id)
 	for room in rooms.values():
-		room.step(delta)
-		if room.peer_ids.is_empty():
-			room.empty_for += delta
-			if room.empty_for > ROOM_GRACE:
-				_close_room(room)
+		room.expire_reservations(now)
+		if room.peer_ids.is_empty() and room.reservations.is_empty():
+			_close_room(room)
+		else:
+			room.step(delta)
 	longest_step_usec = maxi(longest_step_usec, Time.get_ticks_usec() - started_usec)
 	server_frame += 1
 	if server_frame % 600 == 0:

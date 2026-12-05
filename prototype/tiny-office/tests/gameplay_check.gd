@@ -29,6 +29,7 @@ func _run() -> void:
 	_puzzle_rules()
 	await _coyote_and_buffer()
 	_seats()
+	_room_admission()
 	print("GAMEPLAY_CHECK checks=%d failures=%d" % [checks, failures])
 	quit(1 if failures > 0 else 0)
 
@@ -192,3 +193,28 @@ func _seats() -> void:
 		var got: Array = room.assign_seats()
 		_check(got == entry[2], "seats: " + entry[3], "got=%s expected=%s" % [got, entry[2]])
 	room.free()
+
+func _room_admission() -> void:
+	var room := Room.new()
+	room.seats = [0, 22]
+	room.peer_ids.append(22)
+	room.reservations["returning-worker"] = {"seat": 0, "expires": 25}
+	_check(room.full() and room.open_seat() == -1, "a reserved seat counts toward capacity")
+	room.expire_reservations(24)
+	_check(room.full(), "reservation lasts until its deadline")
+	room.expire_reservations(25)
+	_check(not room.full() and room.open_seat() == 0, "expiry opens the original seat")
+	room.free()
+
+	var server := Session.new()
+	var now := server.budget_updated_ms
+	for attempt in int(server.CREATE_BURST):
+		server._take_admission_budget(true, now)
+	_check(not server._take_admission_budget(true, now), "room creation budget caps a burst")
+	_check(server._take_admission_budget(false, now), "room creation and joining have separate budgets")
+	_check(server._take_admission_budget(true, now + 2000), "creation budget refills over time")
+	for attempt in int(server.JOIN_BURST):
+		server._take_admission_budget(false, now + 2000)
+	_check(not server._take_admission_budget(false, now + 2000), "room join budget caps a burst")
+	_check(server._take_admission_budget(false, now + 2200), "join budget refills over time")
+	server.free()

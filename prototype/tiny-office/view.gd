@@ -526,7 +526,7 @@ func show_wait(message: String, heading := "서버에 연결 중") -> void:
 ## Shown while the client tries to get back into the room it dropped out of.
 func show_rejoin() -> void:
 	var tries: int = session.rejoin_tries
-	var note := "연결이 끊겼습니다. 같은 방, 같은 자리로 다시 들어갑니다."
+	var note := "연결이 끊겼습니다. 예약된 자리로 돌아가는 중입니다."
 	if tries > 0:
 		note += "\n%d번째 시도 · 최대 %d초 더 기다립니다." % [tries, ceili(session.rejoin_left)]
 	show_wait(note, "다시 연결하는 중")
@@ -660,7 +660,7 @@ func _update_lobby(participants: int, ready: Array, own: int) -> void:
 		else:
 			_lobby_hint.text = "둘 다 준비하면 출발합니다."
 
-## Asked once, in the first lobby: headphones can talk hands-free, speakers default to holding T.
+## The first lobby lets the player choose if and how to send voice.
 func _voice_question(participants: int) -> void:
 	var voice = _voice()
 	if voice == null or not voice.available or settings.voice_asked:
@@ -672,7 +672,7 @@ func _voice_question(participants: int) -> void:
 	var box = VBoxContainer.new()
 	box.add_theme_constant_override("separation", 6)
 	note.add_child(box)
-	_label(box, "음성 대화 · 헤드폰이나 이어폰을 쓰나요?", 23, INK, "Display")
+	_label(box, "마이크를 어떻게 사용할까요?", 23, INK, "Display")
 	var answers = HBoxContainer.new()
 	answers.add_theme_constant_override("separation", 10)
 	box.add_child(answers)
@@ -683,15 +683,15 @@ func _voice_question(participants: int) -> void:
 		settings.save()
 		voice.apply_settings()
 		show_lobby(participants, _lobby_state[1], _lobby_state[2], true)
-	var yes = _button(answers, "네, 말하면 전송", answer.bind(2, true), true, UiKit.PEN)
+	var yes = _button(answers, "이어폰 · 자동 감지", answer.bind(2, true), false, UiKit.PEN)
 	yes.name = "VoiceHeadphones"
 	yes.font_size = 20
 	yes.custom_minimum_size.y = 44
-	var no = _button(answers, "스피커, %s 누르고 말하기" % settings.key_name(&"talk"), answer.bind(1, false), false, UiKit.PEN)
+	var no = _button(answers, "%s 누르고 말하기" % settings.key_name(&"talk"), answer.bind(1, false), false, UiKit.PEN)
 	no.name = "VoiceSpeakers"
 	no.font_size = 20
 	no.custom_minimum_size.y = 44
-	var off = _link(box, "음성 대화 끄기", answer.bind(0, false), UiKit.RED_INK)
+	var off = _link(box, "마이크 끈 채로 계속", answer.bind(0, false), UiKit.RED_INK)
 	off.name = "VoiceOff"
 
 func show_result(seconds: int, retries: int) -> void:
@@ -1062,7 +1062,7 @@ func _voice():
 	return session.get("voice") if session != null else null
 
 ## The voice page: how to talk, speakers or headphones, the microphone meter and the coworker's
-## volume. The microphone stays open while this page is up so the meter shows the real level.
+## volume. Players can turn on the microphone meter for this visit to the page.
 func _voice_settings() -> void:
 	var voice = _voice()
 	if voice == null or not voice.available:
@@ -1072,7 +1072,7 @@ func _voice_settings() -> void:
 	modes.add_theme_constant_override("separation", 10)
 	form.add_child(modes)
 	var stamps: Array = []
-	for choice in [[0, "끄기"], [1, "%s 누르고 말하기" % settings.key_name(&"talk")], [2, "자동 감지"]]:
+	for choice in [[0, "마이크 끄기"], [1, "%s 누르고 말하기" % settings.key_name(&"talk")], [2, "자동 감지"]]:
 		var stamp = _button(modes, choice[1], func() -> void:
 			settings.voice_mode = choice[0]
 			voice.apply_settings()
@@ -1130,6 +1130,16 @@ func _voice_settings() -> void:
 	)
 	slider.value_changed.connect(func(next: float) -> void: settings.voice_threshold = next)
 	slider.drag_ended.connect(func(_changed: bool) -> void: play_sound("click"))
+	var test_mic = _button(side, "마이크 테스트", func() -> void:
+		var button = side.get_node("TestMic")
+		voice.monitor(not voice.monitoring)
+		button.text = "테스트 종료" if voice.monitoring else "마이크 테스트"
+		button.solid = voice.monitoring
+		button.queue_redraw()
+	, false, UiKit.PEN)
+	test_mic.name = "TestMic"
+	test_mic.font_size = 20
+	test_mic.custom_minimum_size.y = 44
 	# view.tick feeds the meter the live microphone level until the page goes away.
 	_live_meter = meter
 	_slider_row("동료 목소리", 0.0, 2.0, 0.05, settings.voice_volume, func(value):
@@ -1149,7 +1159,6 @@ func _voice_settings() -> void:
 		settings.input_device = device
 		voice.apply_settings()
 	)
-	voice.monitor(true)
 
 ## A device picker: arrows step through what the system offers; the name sits on a paper label.
 func _device_row(row_name: String, caption: String, devices: PackedStringArray, current: String, apply: Callable) -> void:

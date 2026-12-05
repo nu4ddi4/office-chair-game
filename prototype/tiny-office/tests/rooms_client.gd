@@ -82,7 +82,12 @@ func _solo() -> void:
 	if Vector2(own.x - start.x, own.z - start.z).length() > 0.02:
 		_fail("The solo worker was pushed from %s to %s" % [start, own])
 		return
-	_pass("solo room stays apart")
+	var generation: int = game.expedition_id
+	game._close_connection()
+	game._server_dropped()
+	if not await _until(func(): return game.playing and game.expedition_id == generation and game.slot == 0, "the solo run resumes"):
+		return
+	_pass("solo room stays apart and the same run resumes")
 
 func _guest() -> void:
 	if not await _until(func(): return game.view.screen == "lobby" and game.view._lobby_state[0] == 2 and true in game.view._lobby_state[1], "the host's ready", 20000):

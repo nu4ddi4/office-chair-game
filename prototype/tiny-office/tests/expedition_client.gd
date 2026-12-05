@@ -51,7 +51,7 @@ func _test() -> void:
 			if not await _until(func(): return _shared()[1] == [true, true], "late partner seated"):
 				return
 
-	if role != "solo" and not await _clip_departure(arguments[3], int(arguments[0]), arguments[1]):
+	if role != "solo" and not await _clip_departure():
 		return
 	if not await _capture_and_retry():
 		return
@@ -87,7 +87,7 @@ func _test() -> void:
 	await create_timer(0.15).timeout
 	quit()
 
-func _clip_departure(address: String, port: int, key: String) -> bool:
+func _clip_departure() -> bool:
 	if role == "partner":
 		if not await _move(Office.CLIP):
 			return false
@@ -95,14 +95,14 @@ func _clip_departure(address: String, port: int, key: String) -> bool:
 		if not await _until(func(): return _progress().clip == game.slot, "partner carries clip"):
 			return false
 		await create_timer(0.35).timeout
-		# Leaving forgets the room; the partner comes back with the same code.
-		var code: String = game.room_code
-		game.leave_room()
-		await create_timer(0.65).timeout
+		var ticket: String = game._last_room.ticket
+		# Drop the transport without asking to leave. The normal reconnect UI retries.
+		game._close_connection()
+		game._server_dropped()
 		snapshot.clear()
 		snapshot_expedition = -1
-		game.connect_room(address, port, key, false, code)
-		return await _until(func(): return _ready_state() and _at_checkpoint(), "clip holder rejoins")
+		return await _until(func(): return _ready_state() and _at_checkpoint() and game.slot == 1 \
+			and game.expedition_id == 1 and game._last_room.ticket == ticket, "clip holder reclaims the reserved seat")
 	if not await _until(func(): return _progress().clip == 1, "clip was collected"):
 		return false
 	if not await _until(func(): return _progress().clip == Run.CLIP_AVAILABLE and not _shared()[1][1], "departed worker releases clip"):
@@ -248,10 +248,16 @@ func _loud() -> bool:
 		_interact()
 	if not await _until(func(): return _progress().tray, "tray down for sprint"):
 		return false
-	await create_timer(5.15).timeout
-	if _progress().chase != Run.Chase.ARMED:
-		_fail("Waiting on the desk spent the chase")
-		return false
+	if role == "partner":
+		# Each runner exercises the chase; spacing them avoids racing the test bot
+		# against another body on the narrow landing.
+		if not await _until(func(): return Run.on_shelf(snapshot[0][0][0]) and _progress().chase == Run.Chase.ARMED, "first worker clears the tray"):
+			return false
+	else:
+		await create_timer(5.15).timeout
+		if _progress().chase != Run.Chase.ARMED:
+			_fail("Waiting on the desk spent the chase")
+			return false
 	if not await _move(Vector3(1.23, 0.60, Office.LOUD_Z)):
 		return false
 	if _progress().chase not in [Run.Chase.WARNING, Run.Chase.PURSUING]:

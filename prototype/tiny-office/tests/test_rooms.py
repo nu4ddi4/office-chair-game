@@ -81,8 +81,10 @@ def main():
         for name, text in texts.items():
             if "ERROR:" in text:
                 raise RuntimeError(f"Godot reported an error in {name}:\n{text}")
-        if texts["server.log"].count("TINY_OFFICE_ROOM ") != 3:
-            raise RuntimeError("Expected two rooms made and one join:\n" + texts["server.log"])
+        if texts["server.log"].count("TINY_OFFICE_ROOM ") != 4:
+            raise RuntimeError("Expected two rooms made, one join and one reconnect:\n" + texts["server.log"])
+        if host_code in texts["server.log"] or solo_code in texts["server.log"]:
+            raise RuntimeError("Server log contains a room invite")
         for name in processes:
             print(next(line for line in texts[f"{name}.log"].splitlines() if "ROOMS_TEST passed" in line))
     print("ROOMS_TEST passed")
