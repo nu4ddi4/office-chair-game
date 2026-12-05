@@ -3,5 +3,16 @@ SMALL BUSINESS (Tiny Office prototype)
 Original game code, procedural meshes and generated audio: nu4ddi4 small-business contributors.
 https://github.com/nu4ddi4/small-business
 
+3D props and PBR textures (assets/props, assets/textures): Poly Haven, CC0 1.0 (public domain).
+https://polyhaven.com — cardboard_box_01, wooden_bookshelf_worn, binder_notebook, vintage_stapler,
+alarm_clock_01, potted_plant_01, wall_clock, book_encyclopedia_set_01, measuring_tape_01,
+laminate_floor_02, painted_plaster_wall, oak_veneer_01, walnut_veneer, fabric_leather_02.
+Character model and animations (assets/characters): Kenney "Animated Characters: Protagonists", CC0 1.0.
+https://kenney.nl — skins recoloured for the office workers.
+
+Display font: assets/fonts/BlackHanSans-Regular.ttf — Black Han Sans, Copyright 2015 The Black Han Sans
+Project Authors (https://github.com/zesstype/Black-Han-Sans), SIL Open Font License 1.1 (licenses/OFL.txt).
+Handwriting font: assets/fonts/Gaegu-Bold.ttf — Gaegu, Copyright 2018 The Gaegu Project Authors,
+SIL Open Font License 1.1 (licenses/OFL.txt).
 Korean UI font: assets/fonts/NotoSansKR.ttf — Noto Sans KR, SIL Open Font License 1.1 (licenses/OFL.txt).
 Engine: Godot Engine, MIT and bundled third-party notices (licenses/ENGINE.txt).

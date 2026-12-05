@@ -29,6 +29,9 @@ def client_project(root, version, protocol=None):
     for source in [*PROJECT.glob("*.gd"), PROJECT / "main.tscn"]:
         shutil.copy2(source, root)
     shutil.copytree(PROJECT / "tests", root / "tests", ignore=shutil.ignore_patterns("__pycache__"))
+    # The test clients use the same imported visuals as the source project.
+    shutil.copytree(PROJECT / "assets", root / "assets")
+    shutil.copytree(PROJECT / ".godot" / "imported", root / ".godot" / "imported")
     settings = re.sub(r'^config/version=".*"$', f'config/version="{version}"',
                       (PROJECT / "project.godot").read_text(), flags=re.MULTILINE)
     (root / "project.godot").write_text(
@@ -84,7 +87,7 @@ def run(godot, root):
         server = launch(stack, base + [str(PROJECT), "--", "--server", "--config", str(config)], server_log)
         wait_for(server, server_log, "TINY_OFFICE_READY")
         scenarios = [
-            ("current", current), ("legacy-5", old), ("legacy-1", old), ("legacy-2", old),
+            ("current", current), ("legacy-6", old), ("legacy-5", old), ("legacy-1", old), ("legacy-2", old),
             ("legacy-3", old), ("legacy-4", old), ("bad-key", old), ("skip", old),
             ("download", old), ("required", mismatch), ("bad-package", old),
         ]

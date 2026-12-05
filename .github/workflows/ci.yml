@@ -8,7 +8,7 @@ on:
   workflow_dispatch:
     inputs:
       publish:
-        description: Publish all SMALL BUSINESS packages to a new prerelease
+        description: Publish all SMALL BUSINESS packages to a new stable release
         type: boolean
         default: false
 permissions:
@@ -31,6 +31,8 @@ jobs:
           include-templates: true
       - name: Lint workflows
         run: go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.7
+      - name: Import game assets for headless tests
+        run: godot --headless --path prototype/tiny-office --editor --import --quit
       - name: Verify expedition rules, controls, and co-op
         run: |
           python3 prototype/tiny-office/tests/test_gameplay.py --godot godot
@@ -38,6 +40,8 @@ jobs:
           python3 prototype/tiny-office/tests/test_connect_history.py --godot godot
           python3 prototype/tiny-office/tests/test_expedition.py --godot godot
           python3 prototype/tiny-office/tests/test_updates.py --godot godot
+          python3 prototype/tiny-office/tests/test_voice.py --godot godot
+          python3 prototype/tiny-office/tests/test_rooms.py --godot godot
           python3 prototype/tiny-office/tests/test_packaging.py
       - name: Build and verify checksums
         run: |
@@ -64,7 +68,7 @@ jobs:
           if-no-files-found: error
           retention-days: 14
   publish:
-    if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'workflow_dispatch' && inputs.publish)
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.publish))
     concurrency:
       group: tiny-office-publish
       cancel-in-progress: false
@@ -107,5 +111,5 @@ jobs:
           sha256sum -c SHA256SUMS.txt
           gh release create "SmallBusiness-v$VERSION" --repo "$GITHUB_REPOSITORY" \
             --target "$GITHUB_SHA" --title "SMALL BUSINESS $VERSION" \
-            --notes "Windows x64, Debian/Ubuntu amd64, Linux amd64 and dedicated server." \
-            --prerelease --latest=false ./*
+            --notes "Windows x64, Debian/Ubuntu amd64, Linux amd64 and dedicated server. Online play requires a server running the same game protocol." \
+            --latest ./*

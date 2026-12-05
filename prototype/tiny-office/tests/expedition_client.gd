@@ -3,6 +3,9 @@ extends SceneTree
 const Session = preload("res://main.tscn")
 const Office = preload("res://office.gd")
 const Run = preload("res://run.gd")
+# Stop within interaction reach while staying clear of the solid lever and folded tray.
+const BOARD_APPROACH := Office.BOARD_HANDLE + Vector3(0, 0, 0.10)
+const TRAY_APPROACH := Office.TRAY_HANDLE - Vector3(0.105, 0, 0)
 
 var game: Node
 var sequence := 0
@@ -27,7 +30,8 @@ func _test() -> void:
 	# Drive the same input and interaction RPCs as PC clients, using snapshots for waypoints.
 	game.set_physics_process(false)
 	physics_frame.connect(_client_tick)
-	game.connect_room(arguments[3], int(arguments[0]), arguments[1])
+	# The primary or solo worker makes the room; the partner joins with the code passed on.
+	game.connect_room(arguments[3], int(arguments[0]), arguments[1], false, arguments[4] if arguments.size() > 4 else "")
 	if role != "partner":
 		if not await _until(func(): return game.view.screen == "lobby", "lobby"):
 			return
@@ -43,7 +47,7 @@ func _test() -> void:
 		if not await _climb_to_desk():
 			return
 		if role == "primary":
-			print("EXPEDITION_TEST checkpoint")
+			print("EXPEDITION_TEST checkpoint ROOM_CODE=%s" % game.room_code)
 			if not await _until(func(): return _shared()[1] == [true, true], "late partner seated"):
 				return
 
@@ -91,11 +95,13 @@ func _clip_departure(address: String, port: int, key: String) -> bool:
 		if not await _until(func(): return _progress().clip == game.slot, "partner carries clip"):
 			return false
 		await create_timer(0.35).timeout
+		# Leaving forgets the room; the partner comes back with the same code.
+		var code: String = game.room_code
 		game.leave_room()
 		await create_timer(0.65).timeout
 		snapshot.clear()
 		snapshot_expedition = -1
-		game.connect_room(address, port, key)
+		game.connect_room(address, port, key, false, code)
 		return await _until(func(): return _ready_state() and _at_checkpoint(), "clip holder rejoins")
 	if not await _until(func(): return _progress().clip == 1, "clip was collected"):
 		return false
@@ -156,7 +162,7 @@ func _climb_to_desk() -> bool:
 
 func _capture_and_retry() -> bool:
 	if role != "partner":
-		if not await _move(Office.TRAY_HANDLE):
+		if not await _move(TRAY_APPROACH):
 			return false
 		_interact()
 		if not await _until(func(): return _progress().chase == Run.Chase.ARMED, "tray armed"):
@@ -165,7 +171,7 @@ func _capture_and_retry() -> bool:
 			return false
 		if not await _until(func(): return _progress().chase == Run.Chase.WARNING, "first step starts warning"):
 			return false
-		if not await _move(Office.TRAY_HANDLE):
+		if not await _move(TRAY_APPROACH):
 			return false
 		await create_timer(4.0).timeout
 		if _progress().chase != Run.Chase.ARMED or _progress().retries != 0:
@@ -186,7 +192,7 @@ func _capture_and_retry() -> bool:
 func _quiet(swapped: bool) -> bool:
 	var turns_board := (role == "partner") == swapped
 	if turns_board:
-		if not await _move(Office.BOARD_HANDLE):
+		if not await _move(BOARD_APPROACH):
 			return false
 		if role != "solo" and not await _until(func(): return snapshot[0][1 - game.slot][0].distance_to(Office.BOARD_NOTCH) < 0.08, "coworker stands at the notch"):
 			return false
@@ -194,7 +200,7 @@ func _quiet(swapped: bool) -> bool:
 		if not await _until(func(): return _progress().turned, "turn board without clip"):
 			return false
 	if role == "solo" or not turns_board:
-		if not await _move(Office.BOARD_NOTCH):
+		if not await _approach_notch():
 			return false
 		if not await _until(func(): return _progress().turned, "board ready at notch"):
 			return false
@@ -208,7 +214,7 @@ func _quiet(swapped: bool) -> bool:
 		if not game.playing:
 			_fail("The stop button finished before both players reached the shelf")
 			return false
-	if not await _move(Office.BOARD_NOTCH):
+	if turns_board and role != "solo" and not await _approach_notch():
 		return false
 
 	if not await _move(Vector3(1.014, 0.43, Office.QUIET_Z)):
@@ -226,11 +232,18 @@ func _quiet(swapped: bool) -> bool:
 		return false
 	return await _reach_button()
 
+func _approach_notch() -> bool:
+	if not await _move(Vector3(0.10, Office.DESK_TOP, -0.08)):
+		return false
+	if not await _move(Vector3(0.10, Office.DESK_TOP, Office.QUIET_Z)):
+		return false
+	return await _move(Office.BOARD_NOTCH)
+
 func _loud() -> bool:
-	if not await _move(Office.TRAY_HANDLE):
+	if not await _move(TRAY_APPROACH):
 		return false
 	if role != "partner":
-		if not await _until(func(): return role == "solo" or snapshot[0][1][0].distance_to(Office.TRAY_HANDLE) < 0.05, "partner beside tray"):
+		if not await _until(func(): return role == "solo" or snapshot[0][1][0].distance_to(TRAY_APPROACH) < 0.07, "partner beside tray"):
 			return false
 		_interact()
 	if not await _until(func(): return _progress().tray, "tray down for sprint"):

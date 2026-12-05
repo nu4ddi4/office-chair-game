@@ -7,6 +7,7 @@ const Office = preload("res://office.gd")
 const Run = preload("res://run.gd")
 const Runner = preload("res://runner.gd")
 const Session = preload("res://session.gd")
+const Room = preload("res://room.gd")
 
 var checks := 0
 var failures := 0
@@ -176,7 +177,7 @@ func _coyote_and_buffer() -> void:
 	await process_frame
 
 func _seats() -> void:
-	var session = Session.new()
+	var room = Room.new()
 	var cases := [
 		[[0, 0], [11], [11, 0], "a lone player takes seat zero"],
 		[[11, 0], [11, 22], [11, 22], "a newcomer takes the free seat"],
@@ -186,8 +187,8 @@ func _seats() -> void:
 		[[11, 22], [11, 22], [11, 22], "both players keep their seats"],
 	]
 	for entry in cases:
-		session.seats = entry[0]
-		session.peer_ids.assign(entry[1])
-		var got: Array = session._assign_seats()
+		room.seats = entry[0]
+		room.peer_ids.assign(entry[1])
+		var got: Array = room.assign_seats()
 		_check(got == entry[2], "seats: " + entry[3], "got=%s expected=%s" % [got, entry[2]])
-	session.free()
+	room.free()

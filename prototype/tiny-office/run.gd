@@ -5,7 +5,7 @@ const DROP_HEIGHT := -0.22
 const WARNING_SECONDS := 1.30
 const CLEANER_SPEED := 0.76
 const REACH := 0.18
-const DRAWER_REACH := 0.27
+const DRAWER_REACH := 0.33
 const CLIP_AVAILABLE := -1
 const CLIP_USED := -2
 

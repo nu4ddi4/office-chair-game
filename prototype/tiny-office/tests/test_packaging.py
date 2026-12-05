@@ -42,7 +42,7 @@ def zip_member(archive_path, name):
 
 
 def test_notices(build, work):
-    """Every package describes this game, its engine and, for clients, the bundled font."""
+    """Every package describes this game, its engine and, for clients, the bundled font and voice libraries."""
     executable = work / "fake-executable"
     executable.write_bytes(b"#!/bin/sh\n")
     output = work / "out"
@@ -56,20 +56,25 @@ def test_notices(build, work):
     check(client_notices.startswith("SMALL BUSINESS"), "the client notices start with the product name")
     check("Godot Engine" in client_notices, "the client notices include the engine")
     check(font_license in client_notices, "the client notices include the font licence")
+    voice_license = (PROJECT / "licenses" / "VOICE.txt").read_text(encoding="utf-8")
+    check(voice_license in client_notices, "the client notices include the voice chat libraries")
     check("Noto Sans KR" in client_notices, "the client notices attribute the font")
     check("godot/" not in client_notices, "the client notices do not point at the retired tree")
     check("Security Lab" not in client_notices, "the retired game is not credited")
-    check("Quaternius" not in client_notices and "Gaegu" not in client_notices,
-          "unused third-party assets are not credited")
+    check("Quaternius" not in client_notices, "unused third-party assets are not credited")
+    check("Black Han Sans" in client_notices and "Gaegu" in client_notices,
+          "the bundled display and handwriting fonts are credited")
 
     server_notices = tar_member(server, "TinyOffice-Linux-Server/LICENSES.txt")
     check(server_notices.startswith("SMALL BUSINESS"), "the server notices start with the product name")
     check("Godot Engine" in server_notices, "the server notices include the engine")
     check(font_license not in server_notices, "the server does not ship the font licence")
+    check(voice_license not in server_notices, "the server does not ship the voice chat licences")
 
     windows_notices = zip_member(windows, "TinyOffice-Windows/LICENSES.txt")
     check(windows_notices.startswith("SMALL BUSINESS"), "the Windows notices start with the product name")
     check(font_license in windows_notices, "the Windows notices include the font licence")
+    check(voice_license in windows_notices, "the Windows notices include the voice chat libraries")
     check(zip_member(windows, "TinyOffice-Windows/README.md").startswith("# SMALL BUSINESS"),
           "the Windows package carries the README")
 

@@ -1,5 +1,5 @@
 param(
-    [Parameter(Position = 0)][ValidateSet('play', 'build')][string]$Mode = 'play',
+    [Parameter(Position = 0)][ValidateSet('play', 'build', 'server')][string]$Mode = 'play',
     [switch]$Run,
     [switch]$Yes
 )
@@ -61,13 +61,48 @@ $console = $godot -replace '\.exe$', '_console.exe'
 $headless = $godot
 if (Test-Path -LiteralPath $console) { $headless = $console }
 
-if ($Mode -eq 'play') {
+function Import-Project {
     $generated = Join-Path $project 'generated'
     New-Item -ItemType Directory -Force $generated | Out-Null
     Copy-Item -LiteralPath (Join-Path $project 'assets\fonts\NotoSansKR.ttf') -Destination $generated -Force
     & $headless --headless --path $project --editor --import --quit
     if ($LASTEXITCODE -ne 0) { throw "Godot import failed with exit code $LASTEXITCODE." }
+}
+
+if ($Mode -eq 'play') {
+    Import-Project
     Start-Process -FilePath $godot -ArgumentList @('--path', "`"$project`"")
+    return
+}
+
+if ($Mode -eq 'server') {
+    # A local test server. server.cfg is ignored by git, so the room key never leaves this PC.
+    $config = Join-Path $project 'server.cfg'
+    if (-not (Test-Path -LiteralPath $config)) {
+        Copy-Item -LiteralPath (Join-Path $project 'server.example.cfg') -Destination $config
+    }
+    $settings = [IO.File]::ReadAllText($config)
+    $key = [regex]::Match($settings, '(?m)^room_key="([^"]*)"').Groups[1].Value
+    if (-not $key) {
+        $bytes = New-Object byte[] 18
+        [Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($bytes)
+        $key = -join ($bytes | ForEach-Object { $_.ToString('x2') })
+        $settings = [regex]::Replace($settings, '(?m)^room_key="[^"]*"', "room_key=`"$key`"")
+        [IO.File]::WriteAllText($config, $settings)
+        Write-Host 'Made a new room key in prototype\tiny-office\server.cfg (git ignores this file).'
+    }
+    $port = [regex]::Match($settings, '(?m)^port=(\d+)').Groups[1].Value
+    if (-not $port) { $port = '30820' }
+    $join = "127.0.0.1:$port $key"
+    try { Set-Clipboard -Value $join } catch { }
+    Import-Project
+    Write-Host ''
+    Write-Host 'Connection info (copied to the clipboard - paste it on the game''s connect screen):'
+    Write-Host "    $join"
+    Write-Host 'Another PC on the same network uses this PC''s IP address instead of 127.0.0.1.'
+    Write-Host 'Close this window or press Ctrl+C to stop the server.'
+    Write-Host ''
+    & $headless --headless --path $project -- --server --config $config
     return
 }
 

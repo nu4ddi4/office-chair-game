@@ -1,6 +1,6 @@
 # SMALL BUSINESS
 
-작아진 직원들이 선반 위 비상 정지 버튼에 도달하는 1~2인 온라인 협동 퍼즐 프로토타입입니다. Linux 전용 서버에 접속한 뒤 혼자 또는 동료와 함께 탐험합니다.
+작아진 직원들이 선반 위 비상 정지 버튼에 도달하는 1~2인 온라인 협동 퍼즐 프로토타입입니다. Linux 전용 서버에 접속해 방을 만들거나 받은 방 코드로 들어가, 혼자 또는 동료와 함께 탐험합니다. 서버 하나에서 여러 방이 동시에 돌아갑니다.
 
 ## 서버 열기
 
@@ -11,19 +11,19 @@ tar -xzf TinyOffice-Linux-Server.tar.gz
 cd TinyOffice-Linux-Server
 umask 077
 cp server.example.cfg server.cfg
-openssl rand -hex 18
 ```
 
-`server.cfg`의 `room_key`를 방금 생성한 값으로 바꿉니다. 방 키는 영문·숫자·하이픈·밑줄 16~64자이며 참가자 두 사람에게만 공유합니다. 기본 바인딩은 모든 인터페이스, 기본 포트는 UDP 30820입니다.
+`room_key`를 비워 두면 공개 서버가 됩니다. 누구나 접속해 **방 만들기**로 방 코드(예: `K7P-2QX`)를 받고, 동료는 그 코드로 들어옵니다. 아는 사람만 들어오게 하려면 `openssl rand -hex 18`로 만든 서버 키(영문·숫자·하이픈·밑줄 16~64자)를 `room_key`에 넣고 참가자에게만 알려 줍니다. `max_rooms`는 동시에 열 수 있는 방 수(기본 32, 방마다 2명)입니다. 기본 바인딩은 모든 인터페이스, 기본 포트는 UDP 30820입니다.
 
 ```sh
 ./tiny-office-server --headless -- --config "$PWD/server.cfg"
 ```
 
 - VPS 보안 그룹과 OS 방화벽에서 UDP 30820을 엽니다. 참가자 IP를 알면 해당 IP에만 허용합니다. 가정용 공유기 뒤에서 서버를 열 경우 해당 포트를 서버 PC로 전달합니다.
-- 터미널의 `TINY_OFFICE_READY`에서 포트를 확인합니다. `TINY_OFFICE_JOIN`은 참가 인원, `TINY_OFFICE_TICK`은 최근 600틱 중 가장 오래 걸린 게임 로직에서 상태 전송까지의 시간을 출력합니다. 목표는 틱당 16.67ms 이내입니다.
-- `Ctrl+C`로 서버를 종료합니다. 상태는 메모리에만 있고 플레이어 연결과 함께 해제됩니다.
-- 방 키에 대한 응답을 매 접속마다 확인합니다. 게임 데이터는 일반 ENet UDP라 공개망에서 보호가 필요하면 참가자끼리 쓸 수 있는 사설망 주소로 연결합니다.
+- 터미널의 `TINY_OFFICE_READY`에서 포트를 확인합니다. `TINY_OFFICE_JOIN`은 접속 인원, `TINY_OFFICE_ROOM`은 방 생성·입장, `TINY_OFFICE_TICK`은 최근 600틱 중 모든 방의 게임 로직에서 상태 전송까지 가장 오래 걸린 시간을 출력합니다. 목표는 틱당 16.67ms 이내입니다.
+- `Ctrl+C`로 서버를 종료합니다. 상태는 메모리에만 있습니다. 모두 나간 방은 다시 접속하는 플레이어를 위해 60초 동안 남았다가 닫힙니다.
+- 방마다 사무실과 물리 공간이 따로 있어 다른 방의 직원·핑·음성은 보이거나 들리지 않습니다. 없는 방 코드를 8번 넣은 연결은 끊습니다.
+- 서버 키(비워 두면 공용 키)에 대한 응답을 매 접속마다 확인합니다. 게임 데이터는 일반 ENet UDP라 공개망에서 보호가 필요하면 참가자끼리 쓸 수 있는 사설망 주소로 연결합니다.
 
 ## 친구 PC에서 접속
 
@@ -33,7 +33,7 @@ openssl rand -hex 18
 
 ### Debian 12 · Ubuntu 24.04 amd64
 
-`tiny-office_0.3.3_amd64.deb`와 `install-linux.sh`를 같은 폴더에 두고 실행합니다. 설치 스크립트가 APT로 필요한 패키지를 함께 설치합니다.
+`tiny-office_0.3.4_amd64.deb`와 `install-linux.sh`를 같은 폴더에 두고 실행합니다. 설치 스크립트가 APT로 필요한 패키지를 함께 설치합니다.
 
 ```sh
 sh ./install-linux.sh
@@ -43,11 +43,11 @@ sh ./install-linux.sh
 
 로컬 DEB에는 GNOME 소프트웨어에서 사용하는 한국어 이름과 요약, 아이콘과 AppStream 메타데이터가 포함됩니다. 설치 후 GNOME 소프트웨어의 **설치됨**에서 **스몰 비즈니스**의 앱 정보를 열 수 있습니다.
 
-탐험 버전 0.3.3의 배포용 클라이언트에서는 호스트가 공유한 방 키를 입력합니다. 개발용 실행에서는 서버 주소와 포트를 직접 선택할 수 있습니다.
+배포용 클라이언트에서는 **방 만들기**를 누르거나 받은 방 코드를 넣고 **참가**를 누릅니다. 대기실 메모지에 방 코드와 **복사** 버튼이 있습니다. 개발용 실행에서는 서버 주소·포트와 서버 키(공개 서버면 비움)를 직접 넣을 수 있습니다.
 
 ### Cloudflare Tunnel을 통한 게임 접속
 
-배포용 클라이언트는 `wss://tinyoffice.feentn.com/play`로 연결합니다. 방 키로 입장합니다.
+배포용 클라이언트는 `wss://tinyoffice.feentn.com/play`로 연결하고 방 코드로 입장합니다. 배포용 클라이언트에는 서버 키 칸이 없으므로 이 서버는 `room_key`를 비운 공개 서버로 운영합니다.
 
 전용 서버 설정에서 `transport="websocket"`, `bind_address="127.0.0.1"`, `port=30821`을 지정합니다. Cloudflare Tunnel에서 같은 호스트의 두 공개 경로를 각각 로컬 서비스에 연결합니다.
 
@@ -62,7 +62,7 @@ sh ./install-linux.sh
 
 0.3.3 이상 배포용 클라이언트는 시작할 때 공식 GitHub 릴리스를 확인합니다. 새 빌드가 있으면 접속 화면에서 내려받을 수 있습니다. Windows는 ZIP, Linux는 DEB 또는 Linux 압축본을 받습니다. 파일 크기와 GitHub가 제공한 SHA-256이 일치하면 다운로드 폴더에서 직접 설치할 수 있습니다. 확인에 실패해도 게임 접속은 계속 사용할 수 있습니다.
 
-`project.godot`의 새 버전이 `main`에 들어오면 GitHub Actions가 테스트와 빌드를 통과한 결과로 `SmallBusiness-v<버전>` 시험판을 자동 게시합니다. 이미 릴리스가 있는 버전은 건너뜁니다. 릴리스에는 Windows·Linux 클라이언트와 전용 서버가 들어갑니다. 관리자는 GitHub Actions의 **Test**에서 **Publish all SMALL BUSINESS packages to a new prerelease**를 골라 수동으로도 게시할 수 있습니다. 서버 업데이트는 운영자가 설치합니다.
+`project.godot`의 새 버전이 `main`에 들어오면 GitHub Actions가 테스트와 빌드를 통과한 결과로 `SmallBusiness-v<버전>` 정식 릴리스를 자동 게시합니다. 이미 릴리스가 있는 버전은 건너뜁니다. 릴리스에는 Windows·Linux 클라이언트와 전용 서버가 들어갑니다. 관리자는 GitHub Actions의 **Test**에서 **Publish all SMALL BUSINESS packages to a new stable release**를 골라 수동으로도 게시할 수 있습니다. 서버 업데이트는 운영자가 설치합니다.
 
 ### 서버에서 업데이트 받기
 
@@ -75,7 +75,7 @@ sh ./install-linux.sh
 #### 서버에서 설치 파일 배포하기
 
 1. `build.py --deb`로 서버와 클라이언트를 함께 빌드합니다. `dist/client-updates.json`은 해당 빌드의 대상별 파일명, 크기, SHA-256을 담습니다.
-2. HTTPS 웹 서버의 버전별 폴더에 `TinyOffice-Windows.zip`과 Linux용 패키지를 올립니다. DEB를 만들었다면 `tiny-office_0.3.3_amd64.deb`, 압축본만 만들었다면 `TinyOffice-Linux.tar.gz`를 올립니다. 버전 경로의 파일은 같은 이름으로 덮어쓰지 않습니다.
+2. HTTPS 웹 서버의 버전별 폴더에 `TinyOffice-Windows.zip`과 Linux용 패키지를 올립니다. DEB를 만들었다면 `tiny-office_0.3.4_amd64.deb`, 압축본만 만들었다면 `TinyOffice-Linux.tar.gz`를 올립니다. 버전 경로의 파일은 같은 이름으로 덮어쓰지 않습니다.
 3. 같은 빌드의 `client-updates.json`을 전용 서버가 읽을 수 있는 곳으로 복사하고 `server.cfg`에 아래 항목을 추가합니다.
 
 ```ini
@@ -88,16 +88,18 @@ HTTPS 주소는 파일을 직접 내려주는 주소를 사용합니다. 업데�
 
 ### 접속 정보 다시 입력하지 않기
 
-배포용 클라이언트는 지정 서버에서 마지막으로 사용한 방 키를 기억합니다. 개발용 실행에서는 다음과 같이 접속한 방을 기억합니다.
+배포용 클라이언트는 마지막으로 넣은 방 코드를 접속 화면에 남겨 둡니다. 개발용 실행에서는 다음과 같이 접속한 서버를 기억합니다.
 
-- 다음 실행 때 가장 최근에 접속한 방의 주소·포트·방 키가 미리 채워집니다. 최근 세 곳까지 **최근 접속** 목록에 남고, 한 번 누르면 그 값으로 채워집니다. **기록 지우기**로 저장된 목록을 지울 수 있습니다.
-- 친구가 `1.2.3.4:30820 방키`처럼 한 줄로 알려 주면 복사한 뒤 **한 줄 붙여넣기**를 누릅니다. 주소·포트·방 키가 한 번에 채워지며, 공백·줄바꿈·쉼표 구분과 `tinyoffice://` 같은 접두사도 같은 방식으로 읽습니다. 방 키 칸에 그 줄을 그대로 붙여 넣고 **방 입장**을 눌러도 됩니다.
-- 방 키는 기본으로 가려지고 **표시**를 눌러 확인합니다.
+- 다음 실행 때 가장 최근에 접속한 서버의 주소·포트·서버 키가 미리 채워집니다. 최근 세 곳까지 **최근 접속** 목록에 남고, 한 번 누르면 그 값으로 채워집니다. **기록 지우기**로 저장된 목록을 지울 수 있습니다.
+- 친구가 `1.2.3.4:30820 방키`처럼 한 줄로 알려 주면 복사한 뒤 **한 줄 붙여넣기**를 누릅니다. 주소·포트·서버 키가 한 번에 채워지며, 공백·줄바꿈·쉼표 구분과 `tinyoffice://` 같은 접두사도 같은 방식으로 읽습니다. 서버 키 칸에 그 줄을 그대로 붙여 넣어도 됩니다.
+- 서버 키는 기본으로 가려지고 **보기**를 눌러 확인합니다.
+- 설정의 **화면** 탭에서 FPS 제한(30·60·120·144·없음), 수직 동기화, UI 크기와 조준점을 바꿀 수 있습니다.
+- 연결이 끊기면 같은 방 코드로 45초 동안 다시 들어가 보고, 진행 중인 탐험이 있으면 같은 자리로 돌아갑니다.
 - 서버가 승인한 접속만 기록하며, 값은 이 PC의 `user://client.cfg`(Linux는 `~/.local/share/TinyOfficePrototype/client.cfg`)에만 저장됩니다. 접속하지 못한 값은 남지 않습니다.
 
 ## 탐험 플레이
 
-1. 대기실에서 **탐험 시작**을 누릅니다. 상자를 밟고 올라가 서랍 손잡이 근처에서 E를 눌러 서랍을 발판으로 만듭니다. 책상 위에 착지하면 팀 체크포인트가 열립니다.
+1. 혼자면 대기실에서 **탐험 시작**을, 둘이면 각자 **준비 완료**를 누릅니다. 대기실 좌석 줄에 동료의 준비 여부가 보이고, 둘 다 준비하면 출발합니다(**준비 취소**로 되돌릴 수 있음). 상자를 밟고 올라가 서랍 손잡이 근처에서 E를 눌러 서랍을 발판으로 만듭니다. 책상 위에 착지하면 팀 체크포인트가 열립니다.
 2. 초록 손잡이로 판자를 돌린 뒤 판자 끝의 홈에서 고정합니다. 두 사람은 손잡이와 홈을 나눠 맡을 수 있습니다. 집게를 챙기면 손잡이에서 판자를 바로 고정할 수 있습니다. 금속 받침대를 내리면 경고등이 켜지고, 첫 사람이 금속판에 발을 디디면 청소기가 잠시 뒤 그 길을 따라옵니다. 책상 가장자리에서는 안전하게 기다릴 수 있습니다. 모두 금속 길을 벗어나 착지한 뒤 다시 받침대를 밟으면 새 경고가 시작됩니다.
 3. 참가자가 모두 높은 선반에 도착하면 버튼 근처에서 E로 비상 정지합니다. 결과 화면에서 현재 참가자 모두가 **다시 탐험하기**를 누르면 같은 방에서 새로 시작합니다.
 
@@ -125,6 +127,8 @@ python3 prototype/tiny-office/tests/test_gameplay_ux.py --godot /path/to/godot
 python3 prototype/tiny-office/tests/test_connect_history.py --godot /path/to/godot
 python3 prototype/tiny-office/tests/test_expedition.py --godot /path/to/godot
 python3 prototype/tiny-office/tests/test_updates.py --godot /path/to/godot
+python3 prototype/tiny-office/tests/test_voice.py --godot /path/to/godot
+python3 prototype/tiny-office/tests/test_rooms.py --godot /path/to/godot
 python3 prototype/tiny-office/tests/test_packaging.py
 ```
 
