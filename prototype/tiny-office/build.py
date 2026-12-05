@@ -65,16 +65,17 @@ def template_environment(templates, work):
     return {**os.environ, "XDG_DATA_HOME": str(data)}
 
 
-CLIENT_ASSETS = ("assets/props", "assets/textures", "assets/characters", "assets/fonts")
+CLIENT_ASSETS = ("assets/props", "assets/textures", "assets/characters", "assets/fonts", "voice_native")
 
 
 ## The notices shipped with a package: this game, the engine with its bundled third-party
-## components, and the Korean font, which only the clients bundle.
+## components, and the Korean font and the voice chat libraries, which only the clients bundle.
 def notices_for(kind):
     notices = (LICENSES / "GAME.txt").read_bytes()
     notices += b"\n\n" + (LICENSES / "ENGINE.txt").read_bytes()
     if kind != "server":
         notices += b"\n\n" + (LICENSES / "OFL.txt").read_bytes()
+        notices += b"\n\n" + (LICENSES / "VOICE.txt").read_bytes()
     return notices
 
 
@@ -245,7 +246,8 @@ def main():
             generated = stage / "generated"
             generated.mkdir()
             shutil.copy2(PROJECT / "assets" / "fonts" / "NotoSansKR.ttf", generated / "NotoSansKR.ttf")
-            # Models, textures, the rigged character and the display fonts only ship with clients;
+            # Models, textures, the rigged character, the display fonts and the voice chat libraries
+            # only ship with clients;
             # the server preset excludes these folders and never loads them.
             for folder in CLIENT_ASSETS:
                 shutil.copytree(PROJECT / folder, stage / folder)

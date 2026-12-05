@@ -5,6 +5,7 @@ const Runner = preload("res://runner.gd")
 const Run = preload("res://run.gd")
 const View = preload("res://view.gd")
 const ConnectHistory = preload("res://connect_history.gd")
+const Voice = preload("res://voice.gd")
 const PUBLIC_SERVER := "wss://tinyoffice.feentn.com/play"
 const PROTOCOL = "tiny-office-6"
 const Updates = preload("res://updates.gd")
@@ -14,6 +15,13 @@ const SERVER_AUTH := "tiny-office-update-server-1"
 const DEFAULT_PORT = 30820
 const INPUT_CHANNEL = 1
 const STATE_CHANNEL = 2
+## Voice has its own channel so a burst of speech never delays inputs or state.
+const VOICE_CHANNEL = 3
+const CHANNELS = 4
+## Relay limits per talker: one 10 ms packet is about 30 bytes, the burst covers the lead-in.
+const VOICE_MAX_BYTES = 200
+const VOICE_PACKETS_PER_SECOND = 150.0
+const VOICE_BURST = 30.0
 const MAX_BUFFER = 48
 enum Phase { LOBBY, PLAYING, RESULT }
 
@@ -66,6 +74,8 @@ var remote_grounded := false
 var suppress_input = false
 var client_history
 var pending_connect: Dictionary = {}
+var voice
+var voice_allowance: Dictionary = {}  # peer -> [packets left, last refill usec]
 
 func _ready() -> void:
 	server_mode = OS.has_feature("dedicated_server") or "--server" in OS.get_cmdline_user_args()
@@ -83,9 +93,16 @@ func _ready() -> void:
 	view = View.new()
 	add_child(view)
 	view.configure(self)
+	voice = Voice.new()
+	voice.settings = view.settings
+	voice.send = func(packet: PackedByteArray) -> void:
+		if multiplayer.multiplayer_peer != null and multiplayer.multiplayer_peer.get_connection_status() == MultiplayerPeer.CONNECTION_CONNECTED:
+			voice_up.rpc_id(1, packet)
+	add_child(voice)
 	if uses_public_server():
 		_check_release()
 	multiplayer.connected_to_server.connect(func():
+		_keep_unreliable(1)
 		if not playing:
 			view.show_wait("방 정보를 받는 중입니다.")
 		request_room_status.rpc_id(1)
@@ -123,7 +140,7 @@ func show_release_update() -> void:
 	view.show_update(update_offer.version, update_offer.asset.file, false, false, "", "", true)
 
 func _install_controls() -> void:
-	var keys = {&"forward": KEY_W, &"back": KEY_S, &"left": KEY_A, &"right": KEY_D, &"jump": KEY_SPACE, &"interact": KEY_E, &"camera": KEY_V}
+	var keys = {&"forward": KEY_W, &"back": KEY_S, &"left": KEY_A, &"right": KEY_D, &"jump": KEY_SPACE, &"interact": KEY_E, &"camera": KEY_V, &"talk": KEY_T, &"mute_mic": KEY_M}
 	for key in keys:
 		if InputMap.has_action(key):
 			continue
@@ -169,7 +186,7 @@ func _open_server() -> void:
 		"enet":
 			var enet := ENetMultiplayerPeer.new()
 			enet.set_bind_ip(bind_address)
-			err = enet.create_server(port, 2, 3)
+			err = enet.create_server(port, 2, CHANNELS)
 			endpoint = enet
 		"websocket":
 			if bind_address != "127.0.0.1" and bind_address != "::1":
@@ -188,6 +205,21 @@ func _open_server() -> void:
 		return
 	multiplayer.multiplayer_peer = endpoint
 	print("TINY_OFFICE_READY protocol=%s bind=%s %s=%d player_limit=2 physics_hz=%d" % [PROTOCOL, bind_address, port_name, port, Engine.physics_ticks_per_second])
+
+## ENet's packet throttle drops a fixed share of unreliable packets once the round trip has
+## wobbled, and the connection handshake alone is enough to trigger it: voice then lost three
+## packets in four. Voice, inputs and state are all unreliable and already sized for the link, so
+## from the first moment of a connection the throttle may only open, never tighten. If loading
+## already tightened it, it reopens on the next acknowledged ping after a short measuring window.
+func _keep_unreliable(id: int, enet: ENetMultiplayerPeer = null) -> void:
+	if enet == null:
+		enet = multiplayer.multiplayer_peer as ENetMultiplayerPeer
+	if enet == null:
+		return
+	var link := enet.get_peer(id)
+	if link != null:
+		link.throttle_configure(250, 32, 0)
+		link.ping_interval(100)
 
 func _boot_error(message: String) -> void:
 	printerr("TINY_OFFICE_SERVER: " + message)
@@ -230,7 +262,7 @@ func connect_room(address: String, port: int, key: String, skip_offer := false) 
 		port = 443
 	else:
 		var enet := ENetMultiplayerPeer.new()
-		err = enet.create_client(address, port, 3)
+		err = enet.create_client(address, port, CHANNELS)
 		endpoint = enet
 	if err != OK:
 		view.show_connect("연결을 시작할 수 없습니다. " + error_string(err))
@@ -309,6 +341,7 @@ func _authenticating(id: int) -> void:
 	var websocket := multiplayer.multiplayer_peer as WebSocketMultiplayerPeer
 	if websocket != null:
 		websocket.get_peer(id).heartbeat_interval = 20
+	_keep_unreliable(id)
 	if server_mode:
 		if peer_ids.size() >= 2 or auth_nonces.size() >= 8:
 			multiplayer.disconnect_peer.call_deferred(id)
@@ -351,6 +384,7 @@ func _peer_left(id: int) -> void:
 	if not server_mode:
 		return
 	auth_nonces.erase(id)
+	voice_allowance.erase(id)
 	peer_ids.erase(id)
 	replay_ready.erase(id)
 	var seat := seats.find(id)
@@ -396,6 +430,8 @@ func leave_room() -> void:
 ## A server only answers a connection it accepted, so that is when the room
 ## joins the recent list. Failed attempts are left out.
 func _remember_connection() -> void:
+	if voice != null:
+		voice.join()
 	if server_mode or client_history == null or pending_connect.is_empty():
 		return
 	client_history.remember(str(pending_connect["address"]), int(pending_connect["port"]), str(pending_connect["key"]))
@@ -403,6 +439,8 @@ func _remember_connection() -> void:
 
 func _close_connection() -> void:
 	auth_binding.clear()
+	if voice != null:
+		voice.leave()
 	var connection = multiplayer.multiplayer_peer
 	if connection != null:
 		connection.close()
@@ -662,6 +700,32 @@ func state(id: int, bodies: Array, shared: Array) -> void:
 	if playing and id == expedition_id and _state_shape_ok(bodies, shared):
 		received = [bodies, shared]
 
+## Voice from one player, passed on untouched to the other. The server never decodes it; it only
+## checks that the sender is in the room and keeps each talker to a sane size and rate.
+@rpc("any_peer", "call_remote", "unreliable", VOICE_CHANNEL)
+func voice_up(packet) -> void:
+	if not server_mode or not packet is PackedByteArray:
+		return
+	var sender := multiplayer.get_remote_sender_id()
+	if sender not in peer_ids or packet.size() < 3 or packet.size() > VOICE_MAX_BYTES or not _voice_allowed(sender):
+		return
+	for peer in peer_ids:
+		if peer != sender:
+			voice_down.rpc_id(peer, packet)
+
+func _voice_allowed(sender: int) -> bool:
+	var now := Time.get_ticks_usec()
+	var bucket: Array = voice_allowance.get(sender, [VOICE_BURST, now])
+	var left: float = minf(VOICE_BURST, bucket[0] + (now - bucket[1]) / 1000000.0 * VOICE_PACKETS_PER_SECOND)
+	var allowed := left >= 1.0
+	voice_allowance[sender] = [left - 1.0 if allowed else left, now]
+	return allowed
+
+@rpc("authority", "call_remote", "unreliable", VOICE_CHANNEL)
+func voice_down(packet) -> void:
+	if voice != null and packet is PackedByteArray:
+		voice.receive(packet)
+
 func _state_shape_ok(bodies: Array, shared: Array) -> bool:
 	if bodies.size() != 2 or shared.size() != 4:
 		return false
@@ -840,6 +904,8 @@ func _process(delta: float) -> void:
 		return
 	view.tick(delta)
 	if not playing:
+		if voice != null:
+			voice.place(view.camera.global_position)
 		return
 	var actor = runners[slot]
 	var remote = runners[1 - slot]
@@ -848,6 +914,8 @@ func _process(delta: float) -> void:
 	else:
 		remote.position = remote.position.lerp(remote_position, 1.0 - exp(-delta * 19.0))
 	actor.animate_runner(actor.direction, delta, not first_person)
+	if voice != null:
+		voice.place(remote.position + Vector3.UP * 0.1 if remote_visible else view.camera.global_position)
 	remote.animate_runner(remote_direction, delta, remote_visible)
 	view.follow(actor.position, camera_yaw, camera_pitch, first_person, delta)
 	if latest_state.is_empty():

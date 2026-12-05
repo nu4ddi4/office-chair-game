@@ -80,6 +80,9 @@ var _blend_t := 1.0
 var _blend_len := 1.0
 var _pop_word: Label
 var _wipe: ColorRect
+var intercom
+var _voice_waves: Label3D
+var _live_meter
 
 func configure(owner_node: Node3D) -> void:
 	session = owner_node
@@ -137,6 +140,21 @@ func configure(owner_node: Node3D) -> void:
 		play_sound("stamp")
 		_shake = maxf(_shake, 0.35)
 	overlay.add_child(stamp_mark)
+	# The voice intercom sits above the menus so it also shows in the lobby.
+	intercom = UiKit.Intercom.new()
+	intercom.name = "Intercom"
+	intercom.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	intercom.visible = false
+	root.add_child(intercom)
+	intercom.anchor_left = 1.0
+	intercom.anchor_right = 1.0
+	intercom.anchor_top = 1.0
+	intercom.anchor_bottom = 1.0
+	intercom.offset_left = -296
+	intercom.offset_right = -34
+	intercom.offset_top = -122
+	intercom.offset_bottom = -30
+	intercom.rotation = -0.015
 	history = session.get("client_history")
 	var last: Dictionary = history.latest() if history != null else {}
 	if session.uses_public_server():
@@ -243,6 +261,9 @@ func _field(parent: Control, caption: String, value: String, limit: int) -> Line
 	return edit
 
 func _clear_form() -> void:
+	_live_meter = null
+	if _voice() != null:
+		_voice().monitor(false)
 	for child in form.get_children():
 		form.remove_child(child)
 		child.queue_free()
@@ -474,12 +495,47 @@ func show_lobby(participants: int) -> void:
 		var text := "%dP · %s" % [seat + 1, "출근 완료" if filled else "빈자리"]
 		_label(row, text, 28, INK if filled else Color(INK, 0.45))
 	_label(form, "혼자 시작하거나 동료를 기다릴 수 있습니다.", 22, MUTED)
+	_voice_question(participants)
 	var start = _button(form, "탐험 시작", func(): session.request_expedition.rpc_id(1, session.expedition_id))
 	start.font_size = 30
 	start.custom_minimum_size.y = 68
 	_link(form, "방 나가기", session.leave_room, UiKit.RED_INK)
 	if joined:
 		play_sound("join")
+
+## Asked once, in the first lobby: headphones can talk hands-free, speakers default to holding T.
+func _voice_question(participants: int) -> void:
+	var voice = _voice()
+	if voice == null or not voice.available or settings.voice_asked:
+		return
+	var note = UiKit.StickyNote.new()
+	note.name = "VoiceQuestion"
+	note.rotation = 0.015
+	form.add_child(note)
+	var box = VBoxContainer.new()
+	box.add_theme_constant_override("separation", 6)
+	note.add_child(box)
+	_label(box, "음성 대화 · 헤드폰이나 이어폰을 쓰나요?", 23, INK, "Display")
+	var answers = HBoxContainer.new()
+	answers.add_theme_constant_override("separation", 10)
+	box.add_child(answers)
+	var answer := func(mode: int, headphones: bool) -> void:
+		settings.voice_mode = mode
+		settings.voice_headphones = headphones
+		settings.voice_asked = true
+		settings.save()
+		voice.apply_settings()
+		show_lobby(participants)
+	var yes = _button(answers, "네, 말하면 전송", answer.bind(2, true), true, UiKit.PEN)
+	yes.name = "VoiceHeadphones"
+	yes.font_size = 20
+	yes.custom_minimum_size.y = 44
+	var no = _button(answers, "스피커, T 누르고 말하기", answer.bind(1, false), false, UiKit.PEN)
+	no.name = "VoiceSpeakers"
+	no.font_size = 20
+	no.custom_minimum_size.y = 44
+	var off = _link(box, "음성 대화 끄기", answer.bind(0, false), UiKit.RED_INK)
+	off.name = "VoiceOff"
 
 func show_result(seconds: int, retries: int) -> void:
 	screen = "result"
@@ -533,14 +589,58 @@ func show_pause(pause: bool) -> void:
 	_label(form, "탐험은 계속 진행됩니다.", 24, MUTED)
 	_button(form, "돌아가기", func(): session.suppress_input = false; show_play())
 	_button(form, "설정", func(): show_settings("pause"), false, UiKit.PEN)
+	var voice = _voice()
+	if voice != null and voice.available:
+		var checks = HBoxContainer.new()
+		checks.add_theme_constant_override("separation", 24)
+		form.add_child(checks)
+		var mic = UiKit.PenCheck.new()
+		mic.name = "MuteMic"
+		mic.text = "내 마이크 끄기 (M)"
+		mic.button_pressed = voice.mic_muted
+		checks.add_child(mic)
+		mic.toggled.connect(func(on: bool) -> void:
+			voice.set_mic_muted(on)
+			play_sound("check")
+		)
+		var mate = UiKit.PenCheck.new()
+		mate.name = "MuteCoworker"
+		mate.text = "동료 음소거"
+		mate.button_pressed = voice.coworker_muted
+		checks.add_child(mate)
+		mate.toggled.connect(func(on: bool) -> void:
+			voice.coworker_muted = on
+			play_sound("check")
+		)
 	_link(form, "방 나가기", session.leave_room, UiKit.RED_INK)
 
-func show_settings(back: String) -> void:
+func show_settings(back: String, page := "general") -> void:
 	_settings_back = back
 	screen = "settings" if back == "connect" else "pause"
 	_clear_form()
 	hud.hide()
 	_title(form, "환경 설정")
+	var tabs = HBoxContainer.new()
+	tabs.add_theme_constant_override("separation", 12)
+	form.add_child(tabs)
+	for tab in [["general", "기본"], ["voice", "음성"]]:
+		var stamp = _button(tabs, tab[1], func() -> void: show_settings(back, tab[0]), tab[0] == page, UiKit.PEN)
+		stamp.name = "Tab" + tab[0].capitalize()
+		stamp.font_size = 22
+		stamp.custom_minimum_size = Vector2(110, 46)
+	if page == "voice":
+		_voice_settings()
+	else:
+		_general_settings()
+	_button(form, "저장하고 돌아가기", func() -> void:
+		settings.save()
+		if _settings_back == "pause":
+			show_pause(true)
+		else:
+			show_connect("")
+	)
+
+func _general_settings() -> void:
 	_slider_row("마우스 감도", 0.3, 2.5, 0.05, settings.sensitivity, func(value): settings.sensitivity = value, func(value): return "%.2f배" % value)
 	_slider_row("시야각", 60.0, 95.0, 1.0, settings.fov, func(value):
 		settings.fov = value
@@ -589,13 +689,87 @@ func show_settings(back: String) -> void:
 		stamp.font_size = 22
 		stamp.custom_minimum_size = Vector2(96, 48)
 		stamps.append(stamp)
-	_button(form, "저장하고 돌아가기", func() -> void:
-		settings.save()
-		if _settings_back == "pause":
-			show_pause(true)
-		else:
-			show_connect("")
+
+func _voice():
+	return session.get("voice") if session != null else null
+
+## The voice page: how to talk, speakers or headphones, the microphone meter and the coworker's
+## volume. The microphone stays open while this page is up so the meter shows the real level.
+func _voice_settings() -> void:
+	var voice = _voice()
+	if voice == null or not voice.available:
+		_label(form, "이 컴퓨터에서는 음성 대화를 쓸 수 없습니다.", 24, MUTED)
+		return
+	_label(form, "말하는 방법", 24, INK)
+	var modes = HBoxContainer.new()
+	modes.add_theme_constant_override("separation", 10)
+	form.add_child(modes)
+	var stamps: Array = []
+	for choice in [[0, "끄기"], [1, "T 누르고 말하기"], [2, "자동 감지"]]:
+		var stamp = _button(modes, choice[1], func() -> void:
+			settings.voice_mode = choice[0]
+			voice.apply_settings()
+			for i in stamps.size():
+				stamps[i].solid = i == choice[0]
+				stamps[i].queue_redraw()
+		, settings.voice_mode == choice[0], UiKit.PEN)
+		stamp.name = "VoiceMode%d" % choice[0]
+		stamp.font_size = 20
+		stamp.custom_minimum_size = Vector2(0, 44)
+		stamps.append(stamp)
+	var headphones = UiKit.PenCheck.new()
+	headphones.name = "Headphones"
+	headphones.text = "헤드폰·이어폰 사용 (끄면 스피커 소리를 지움)"
+	headphones.button_pressed = settings.voice_headphones
+	form.add_child(headphones)
+	headphones.toggled.connect(func(on: bool) -> void:
+		settings.voice_headphones = on
+		voice.apply_settings()
+		play_sound("check")
 	)
+	var meter_row = HBoxContainer.new()
+	meter_row.add_theme_constant_override("separation", 18)
+	form.add_child(meter_row)
+	var meter = UiKit.VuMeter.new()
+	meter.name = "MicMeter"
+	meter_row.add_child(meter)
+	var side = VBoxContainer.new()
+	side.add_theme_constant_override("separation", 6)
+	meter_row.add_child(side)
+	var auto = UiKit.PenCheck.new()
+	auto.name = "AutoSensitivity"
+	auto.text = "자동 감도"
+	auto.button_pressed = settings.voice_auto
+	side.add_child(auto)
+	var hint = _label(side, "", 20, MUTED)
+	hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	hint.custom_minimum_size.x = 150
+	var slider = UiKit.RulerSlider.new()
+	slider.name = "Sensitivity"
+	slider.min_value = 0.005
+	slider.max_value = 0.3
+	slider.step = 0.005
+	slider.value = settings.voice_threshold
+	slider.custom_minimum_size.x = 150
+	side.add_child(slider)
+	var refresh := func() -> void:
+		slider.visible = not settings.voice_auto
+		hint.text = "주변 소음에 맞춤" if settings.voice_auto else "표시를 넘으면 전송"
+	refresh.call()
+	auto.toggled.connect(func(on: bool) -> void:
+		settings.voice_auto = on
+		refresh.call()
+		play_sound("check")
+	)
+	slider.value_changed.connect(func(next: float) -> void: settings.voice_threshold = next)
+	slider.drag_ended.connect(func(_changed: bool) -> void: play_sound("click"))
+	# view.tick feeds the meter the live microphone level until the page goes away.
+	_live_meter = meter
+	_slider_row("동료 목소리", 0.0, 2.0, 0.05, settings.voice_volume, func(value):
+		settings.voice_volume = value
+		voice.apply_settings()
+	, func(value): return "%d%%" % int(round(value * 100.0)))
+	voice.monitor(true)
 
 func _slider_row(caption: String, low: float, high: float, step: float, value: float, apply: Callable, describe: Callable) -> void:
 	var head = HBoxContainer.new()
@@ -669,6 +843,7 @@ func tick(delta: float) -> void:
 		var material: ShaderMaterial = vignette.material
 		var now: float = material.get_shader_parameter("intensity")
 		material.set_shader_parameter("intensity", lerpf(now, _vignette_target * pulse, minf(1.0, delta * 6.0)))
+	_update_voice()
 	if screen == "play" or screen == "pause":
 		_keys_left = maxf(0.0, _keys_left - delta)
 		var show_keys := _keys_left > 0.0 or Input.is_key_pressed(KEY_TAB)
@@ -678,6 +853,33 @@ func tick(delta: float) -> void:
 	_hide_world_markers()
 	_update_previews(delta)
 	_menu_camera(delta)
+
+func _update_voice() -> void:
+	var voice = _voice()
+	if _live_meter != null and is_instance_valid(_live_meter) and voice != null:
+		_live_meter.level = voice.level
+		_live_meter.threshold = voice.threshold()
+		_live_meter.show_threshold = settings.voice_mode == 2
+	if intercom == null:
+		return
+	intercom.visible = voice != null and voice.joined and screen in ["play", "lobby", "result"]
+	if not intercom.visible:
+		return
+	# Bottom right during a run; bottom left in the menus, clear of the clipboard.
+	var left: bool = screen != "play"
+	intercom.anchor_left = 0.0 if left else 1.0
+	intercom.anchor_right = intercom.anchor_left
+	intercom.offset_left = 34.0 if left else -296.0
+	intercom.offset_right = intercom.offset_left + 262.0
+	if intercom.muted != voice.mic_muted:
+		play_sound("check")
+	intercom.mode = voice.mode()
+	intercom.muted = voice.mic_muted
+	intercom.sending = voice.talking
+	intercom.level = voice.level
+	intercom.coworker = voice.remote_talking and not voice.coworker_muted
+	var slot: int = int(session.get("slot")) if session.get("slot") != null else 0
+	intercom.mate_color = UiKit.ORANGE if slot == 0 else UiKit.TEAL
 
 func _menu_camera(delta: float) -> void:
 	if camera == null or not camera.is_inside_tree():
@@ -870,6 +1072,10 @@ func _build_world_markers() -> void:
 	_nametag.render_priority = 10
 	_nametag.visible = false
 	session.add_child(_nametag)
+	_voice_waves = _nametag.duplicate()
+	_voice_waves.name = "VoiceWaves"
+	_voice_waves.text = ")))"
+	session.add_child(_voice_waves)
 	# A keycap that floats over whatever can be used right now.
 	_marker = Node3D.new()
 	_marker.visible = false
@@ -929,6 +1135,7 @@ func _hide_world_markers() -> void:
 		_marker.visible = false
 		_goal.visible = false
 		_nametag.visible = false
+		_voice_waves.visible = false
 		pointer.visible = false
 
 func _update_world_markers(delta: float) -> void:
@@ -947,6 +1154,7 @@ func _update_world_markers(delta: float) -> void:
 	var slot: int = int(session.get("slot")) if session.get("slot") != null else 0
 	var mate_color := UiKit.ORANGE if slot == 0 else UiKit.TEAL
 	_nametag.visible = remote_visible
+	_voice_waves.visible = false
 	pointer.visible = false
 	if not remote_visible:
 		return
@@ -954,6 +1162,16 @@ func _update_world_markers(delta: float) -> void:
 	_nametag.position = mate + Vector3.UP * 0.17
 	_nametag.modulate = mate_color
 	_nametag.outline_modulate = Color(0.08, 0.08, 0.08, 0.9)
+	# Sound waves beside the badge while the coworker talks.
+	var voice = _voice()
+	var speaking: bool = voice != null and voice.remote_talking and not voice.coworker_muted
+	_voice_waves.visible = speaking
+	if speaking:
+		var beat := 1.0 + absf(sin(_marker_time * 9.0)) * 0.25
+		_voice_waves.position = _nametag.position + camera.global_basis.x * 0.07 + Vector3.UP * 0.004
+		_voice_waves.scale = Vector3(beat, beat, beat)
+		_voice_waves.modulate = mate_color
+		_voice_waves.outline_modulate = _nametag.outline_modulate
 	var head := mate + Vector3.UP * 0.1
 	var view_size := hud.size
 	var on_screen := false

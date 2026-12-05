@@ -12,6 +12,17 @@ var fullscreen := false
 ## Graphics quality: 0 low, 1 medium, 2 high. Until the player picks one, it follows the GPU.
 var quality := default_quality()
 var best_seconds := 0
+## Voice chat: 0 off, 1 push-to-talk (T), 2 automatic voice detection.
+var voice_mode := 1
+## Headphones need no echo cancellation; with speakers the coworker's voice is removed from the mic.
+var voice_headphones := false
+## Voice detection follows the room's noise when automatic, otherwise this microphone level.
+var voice_auto := true
+var voice_threshold := 0.05
+## The coworker's voice volume, 0..2.
+var voice_volume := 1.0
+## Whether the first-time voice question has been answered.
+var voice_asked := false
 
 static func default_quality() -> int:
 	match RenderingServer.get_video_adapter_type():
@@ -32,6 +43,12 @@ func load_saved() -> void:
 	quality = clampi(int(file.get_value("video", "quality", quality)), 0, 2)
 	volume = clampf(float(file.get_value("audio", "volume", volume)), 0.0, 1.0)
 	best_seconds = maxi(0, int(file.get_value("records", "best_seconds", 0)))
+	voice_mode = clampi(int(file.get_value("voice", "mode", voice_mode)), 0, 2)
+	voice_headphones = bool(file.get_value("voice", "headphones", voice_headphones))
+	voice_auto = bool(file.get_value("voice", "auto_sensitivity", voice_auto))
+	voice_threshold = clampf(float(file.get_value("voice", "threshold", voice_threshold)), 0.005, 0.3)
+	voice_volume = clampf(float(file.get_value("voice", "volume", voice_volume)), 0.0, 2.0)
+	voice_asked = bool(file.get_value("voice", "asked", voice_asked))
 
 func save() -> void:
 	var file := ConfigFile.new()
@@ -42,6 +59,12 @@ func save() -> void:
 	file.set_value("video", "quality", quality)
 	file.set_value("audio", "volume", volume)
 	file.set_value("records", "best_seconds", best_seconds)
+	file.set_value("voice", "mode", voice_mode)
+	file.set_value("voice", "headphones", voice_headphones)
+	file.set_value("voice", "auto_sensitivity", voice_auto)
+	file.set_value("voice", "threshold", voice_threshold)
+	file.set_value("voice", "volume", voice_volume)
+	file.set_value("voice", "asked", voice_asked)
 	file.save(PATH)
 
 ## Applies everything that does not need a camera: volume and window mode.

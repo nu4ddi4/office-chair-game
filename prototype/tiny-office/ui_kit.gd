@@ -650,3 +650,137 @@ class Strip extends PanelContainer:
 		draw_colored_polygon(points, UiKit.PAPER)
 		UiKit.tape(self, Vector2(8, 6), 50, 20, -0.7, UiKit.TAPE, 4)
 		UiKit.tape(self, Vector2(size.x - 8, 6), 50, 20, 0.7, UiKit.TAPE, 8)
+
+
+## The voice intercom in the corner: a speaker grille whose slots light up with the microphone,
+## a lamp that glows while sending, how to talk, and sound waves while the coworker speaks.
+class Intercom extends Control:
+	enum Mode { OFF, PUSH, AUTO }
+	var mode: int = Mode.PUSH
+	var muted := false
+	var sending := false
+	var level := 0.0
+	var coworker := false
+	var mate_color := UiKit.ORANGE
+	var _t := 0.0
+	var _waves := 0.0
+
+	func _get_minimum_size() -> Vector2:
+		return Vector2(262, 92)
+
+	func _process(delta: float) -> void:
+		_t += delta
+		_waves = move_toward(_waves, 1.0 if coworker else 0.0, delta * 6.0)
+		if visible:
+			queue_redraw()
+
+	func _draw() -> void:
+		var ci := get_canvas_item()
+		var display := get_theme_font("font", "Display")
+		var hand := get_theme_font("font", "Hand")
+		UiKit.box(Color("#d9d4c5"), 14, 8, Vector2(3, 6), 2, Color("#9e9886")).draw(ci, Rect2(Vector2.ZERO, size))
+		# Speaker grille: slots light from the bottom with the microphone level.
+		var grille := Rect2(Vector2(12, 12), Vector2(58, size.y - 24))
+		UiKit.box(Color("#3a4046"), 8, 0, Vector2.ZERO, 2, Color("#23282c")).draw(ci, grille)
+		var slots := 5
+		var lit := 0 if muted or mode == Mode.OFF else int(round(clampf(sqrt(level / 0.5), 0.0, 1.0) * slots))
+		for i in slots:
+			var y := grille.end.y - 10 - i * (grille.size.y - 16) / (slots - 1)
+			var on := i < lit
+			var glow := Color("#8fe07a") if i < 3 else (Color("#f6c419") if i < 4 else Color("#ef6b4a"))
+			draw_line(Vector2(grille.position.x + 10, y), Vector2(grille.end.x - 10, y), glow if on else Color("#5b636b"), 5.0, true)
+		if muted:
+			draw_line(grille.position + Vector2(4, 4), grille.end - Vector2(4, 4), UiKit.RED_INK, 6.0, true)
+		# Lamp: green while sending.
+		var lamp := Vector2(grille.end.x + 16, 22)
+		draw_circle(lamp, 8, Color("#2b2f33"))
+		var lamp_on := sending and not muted
+		draw_circle(lamp, 6, Color("#7cf06a") if lamp_on else Color("#56664a"))
+		if lamp_on:
+			draw_circle(lamp, 11 + sin(_t * 12.0) * 1.5, Color(0.5, 1.0, 0.4, 0.25))
+		# How to talk.
+		var x := grille.end.x + 32
+		var line := 32.0
+		if muted:
+			draw_string(hand, Vector2(x, line), "마이크 꺼짐", HORIZONTAL_ALIGNMENT_LEFT, -1, 22, UiKit.RED_INK)
+			UiKit.keycap(self, display, Rect2(Vector2(size.x - 44, 8), Vector2(32, 28)), "M", 16)
+		else:
+			match mode:
+				Mode.PUSH:
+					UiKit.keycap(self, display, Rect2(Vector2(x, 8), Vector2(32, 28)), "T", 16, 1.0 if sending else 0.0)
+					draw_string(hand, Vector2(x + 40, line), "누르고 말하기", HORIZONTAL_ALIGNMENT_LEFT, -1, 21, UiKit.INK)
+				Mode.AUTO:
+					draw_string(hand, Vector2(x, line), "말하면 전송", HORIZONTAL_ALIGNMENT_LEFT, -1, 22, UiKit.INK)
+				Mode.OFF:
+					draw_string(hand, Vector2(x, line), "음성 꺼짐", HORIZONTAL_ALIGNMENT_LEFT, -1, 22, Color(UiKit.INK, 0.5))
+		# The coworker's voice: waves out of a little speaker cone.
+		var mouth := Vector2(x + 8, size.y - 24)
+		var cone_color := Color(mate_color, 0.35 + 0.65 * _waves)
+		draw_colored_polygon(PackedVector2Array([mouth + Vector2(-8, -5), mouth + Vector2(-2, -5), mouth + Vector2(6, -11), mouth + Vector2(6, 11), mouth + Vector2(-2, 5), mouth + Vector2(-8, 5)]), cone_color)
+		for i in 3:
+			var phase := fmod(_t * 2.4 + i / 3.0, 1.0)
+			var radius := 10.0 + i * 7.0 + phase * 3.0
+			var alpha := _waves * (1.0 - phase * 0.6)
+			if alpha > 0.02:
+				draw_arc(mouth + Vector2(4, 0), radius, -0.8, 0.8, 10, Color(mate_color, alpha), 3.0, true)
+		draw_string(hand, Vector2(x + 44, size.y - 16), "동료", HORIZONTAL_ALIGNMENT_LEFT, -1, 21, Color(UiKit.INK, 0.45 + 0.55 * _waves))
+
+
+## A needle level meter for the microphone, with a red pen mark where voice detection starts.
+class VuMeter extends Control:
+	var level := 0.0
+	var threshold := 0.05
+	var show_threshold := true
+	var _needle := 0.0
+	var _speed := 0.0
+
+	func _get_minimum_size() -> Vector2:
+		return Vector2(250, 118)
+
+	static func position_of(value: float) -> float:
+		return clampf(sqrt(maxf(value, 0.0) / 0.5), 0.0, 1.0)
+
+	func _process(delta: float) -> void:
+		# A damped spring, so the needle swings and settles like a real one.
+		var target := position_of(level)
+		_speed += (target - _needle) * 90.0 * delta
+		_speed *= exp(-delta * 11.0)
+		_needle = clampf(_needle + _speed * delta, -0.02, 1.04)
+		if visible:
+			queue_redraw()
+
+	func _draw() -> void:
+		var ci := get_canvas_item()
+		var display := get_theme_font("font", "Display")
+		var hand := get_theme_font("font", "Hand")
+		UiKit.box(Color("#2b2f33"), 12, 6, Vector2(2, 5)).draw(ci, Rect2(Vector2.ZERO, size))
+		var face := Rect2(Vector2(10, 10), size - Vector2(20, 20))
+		UiKit.box(Color("#f3ead0"), 8, 0, Vector2.ZERO, 2, Color("#b89c5a")).draw(ci, face)
+		var pivot := Vector2(size.x / 2.0, face.end.y - 8)
+		var radius := face.size.y - 4
+		var start := -PI / 2.0 - 1.05
+		var span := 2.1
+		var angle_at := func(t: float) -> float: return start + span * t
+		# Scale with a red zone at the top end.
+		draw_arc(pivot, radius - 18, start, start + span * 0.8, 32, Color(UiKit.INK, 0.8), 2.0, true)
+		draw_arc(pivot, radius - 18, start + span * 0.8, start + span, 12, UiKit.RED_INK, 5.0, true)
+		for i in 11:
+			var a: float = angle_at.call(i / 10.0)
+			var long := 12.0 if i % 5 == 0 else 7.0
+			draw_line(pivot + Vector2.from_angle(a) * (radius - 18), pivot + Vector2.from_angle(a) * (radius - 18 + long), Color(UiKit.INK, 0.8), 2.0, true)
+		UiKit.centered(self, display, Vector2(face.position.x + 34, face.end.y - 18), "MIC", 18, Color(UiKit.INK, 0.7))
+		if show_threshold:
+			var a: float = angle_at.call(position_of(threshold))
+			var tip := pivot + Vector2.from_angle(a) * (radius - 22)
+			var side := Vector2.from_angle(a + PI / 2.0) * 7.0
+			var back := Vector2.from_angle(a) * -13.0
+			draw_colored_polygon(PackedVector2Array([tip, tip + back + side, tip + back - side]), UiKit.RED_INK)
+			var lit := level >= threshold
+			draw_circle(Vector2(face.end.x - 26, face.end.y - 22), 8, Color("#2b2f33"))
+			draw_circle(Vector2(face.end.x - 26, face.end.y - 22), 6, Color("#7cf06a") if lit else Color("#56664a"))
+			draw_string(hand, Vector2(face.end.x - 92, face.end.y - 14), "전송", HORIZONTAL_ALIGNMENT_LEFT, -1, 20, Color(UiKit.INK, 0.7))
+		var needle_angle: float = angle_at.call(_needle)
+		draw_line(pivot, pivot + Vector2.from_angle(needle_angle) * (radius - 6), Color(0, 0, 0, 0.18), 5.0, true)
+		draw_line(pivot, pivot + Vector2.from_angle(needle_angle) * (radius - 8), UiKit.INK, 3.0, true)
+		# Glass glare.
+		draw_line(face.position + Vector2(14, 10), face.position + Vector2(face.size.x * 0.45, 10), Color(1, 1, 1, 0.5), 3.0, true)
