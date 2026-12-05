@@ -19,10 +19,10 @@ func run() -> void:
 	if role.begins_with("legacy-"):
 		game.multiplayer.auth_callback = _legacy_auth
 	match role:
-		"legacy-6", "current":
+		"legacy-7", "current":
 			if not await _until(func(): return game.view.screen == "lobby", "join lobby"):
 				return
-		"legacy-1", "legacy-2", "legacy-3", "legacy-4", "legacy-5":
+		"legacy-1", "legacy-2", "legacy-3", "legacy-4", "legacy-5", "legacy-6":
 			if not await _until(func(): return game.view.screen == "connect", "legacy mismatch reply"):
 				return
 		"bad-key":
@@ -70,7 +70,7 @@ func _legacy_auth(id: int, data: PackedByteArray) -> void:
 		game.multiplayer.send_auth(id, proof)
 	elif data == protocol.to_ascii_buffer():
 		game.multiplayer.complete_auth(id)
-	elif data.get_string_from_ascii() == "tiny-office-6":
+	elif data.get_string_from_ascii() == game.PROTOCOL:
 		game.leave_room.call_deferred()
 	else:
 		_fail("Server did not send an explicit compatibility response")

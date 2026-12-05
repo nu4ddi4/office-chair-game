@@ -18,6 +18,8 @@ var office: Node3D
 var run
 var runners: Array = []
 var peer_ids: Array[int] = []
+var peer_tickets: Dictionary = {}
+var reservations: Dictionary = {}
 ## Who pressed ready: in the lobby before the first run, and on the result sheet for the next.
 var replay_ready: Array[int] = []
 var seats := [0, 0]
@@ -28,8 +30,6 @@ var server_frame := 0
 var incoming: Array = [{}, {}]
 var input_age := [0.0, 0.0]
 var longest_step_usec := 0
-## Seconds since the last player left; an empty room is kept a while for a player rejoining.
-var empty_for := 0.0
 
 func _init() -> void:
 	# A world of its own keeps this room's bodies, rays and floors apart from every other room.
@@ -46,15 +46,27 @@ func _ready() -> void:
 	office.build(false)
 
 func full() -> bool:
-	return peer_ids.size() >= 2
+	return peer_ids.size() + reservations.size() >= seats.size()
 
-func add_peer(id: int) -> void:
+func open_seat() -> int:
+	var reserved := reservations.values().map(func(entry): return entry.seat)
+	for seat in seats.size():
+		if seats[seat] == 0 and seat not in reserved:
+			return seat
+	return -1
+
+func expire_reservations(now: int) -> void:
+	for ticket in reservations.keys():
+		if reservations[ticket].expires <= now:
+			reservations.erase(ticket)
+
+func add_peer(id: int, seat: int, ticket: String) -> void:
+	reservations.erase(ticket)
 	peer_ids.append(id)
-	empty_for = 0.0
+	peer_tickets[id] = ticket
+	seats[seat] = id
 	if phase == Phase.PLAYING:
-		# A player arriving mid-run takes the free seat at the last checkpoint.
-		var seat := seats.find(0)
-		seats[seat] = id
+		# Both new and returning workers enter at the last unlocked checkpoint.
 		runners[seat].step_id = 0
 		runners[seat].jumps = 0
 		runners[seat].respawns = 0
@@ -64,20 +76,19 @@ func add_peer(id: int) -> void:
 		for peer in peer_ids:
 			send_status_to(peer)
 
-func remove_peer(id: int) -> void:
+func remove_peer(id: int, reserve_until: int) -> void:
 	peer_ids.erase(id)
 	replay_ready.erase(id)
 	var seat := seats.find(id)
+	var ticket: String = peer_tickets.get(id, "")
+	peer_tickets.erase(id)
 	if seat >= 0:
 		seats[seat] = 0
+		if reserve_until > 0 and not ticket.is_empty():
+			reservations[ticket] = {"seat": seat, "expires": reserve_until}
 		if run != null:
 			run.release_clip(seat)
-	if peer_ids.is_empty():
-		phase = Phase.LOBBY
-		_clear_runners()
-		run = null
-		seats = [0, 0]
-	else:
+	if not peer_ids.is_empty():
 		# Whoever is left may already be ready: then the run starts for them.
 		_update_replay()
 
@@ -134,16 +145,17 @@ func _start_expedition() -> void:
 ## Players who already had a seat keep it; newcomers fill the free ones in order.
 func assign_seats() -> Array:
 	var assigned := [0, 0]
+	var reserved := reservations.values().map(func(entry): return entry.seat)
 	for i in range(assigned.size()):
 		if seats[i] != 0 and seats[i] in peer_ids:
 			assigned[i] = seats[i]
 	for peer in peer_ids:
 		if peer in assigned:
 			continue
-		var free := assigned.find(0)
-		if free < 0:
-			break
-		assigned[free] = peer
+		for seat in assigned.size():
+			if assigned[seat] == 0 and seat not in reserved:
+				assigned[seat] = peer
+				break
 	return assigned
 
 func _spawn_runners() -> void:
@@ -218,7 +230,7 @@ func _return_to_checkpoint(seat: int) -> void:
 
 ## One server tick of this room's run: inputs, movement, the run's rules, then state out.
 func step(delta: float) -> void:
-	if phase != Phase.PLAYING:
+	if phase != Phase.PLAYING or peer_ids.is_empty():
 		return
 	var started_usec = Time.get_ticks_usec()
 	elapsed += delta
@@ -270,6 +282,6 @@ func step(delta: float) -> void:
 
 func _finish_expedition() -> void:
 	phase = Phase.RESULT
-	print("TINY_OFFICE_EXPEDITION room=%s seconds=%d retries=%d" % [code, int(elapsed), run.progress.retries])
+	print("TINY_OFFICE_EXPEDITION seconds=%d retries=%d" % [int(elapsed), run.progress.retries])
 	for peer in peer_ids:
 		send_status_to(peer)

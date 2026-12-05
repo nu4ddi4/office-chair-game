@@ -21,11 +21,19 @@ func _test() -> void:
 	if not game.voice.available:
 		_fail("The voice library did not load")
 		return
-	# Never open a microphone in a test.
-	game.view.settings.voice_mode = Voice.Mode.OFF
+	if game.view.settings.voice_mode != Voice.Mode.OFF:
+		_fail("A fresh profile has to opt in to microphone input")
+		return
+	game.view.show_settings("connect", "voice")
+	if game.voice.monitoring or game.voice._mic_open or game.view.form.find_child("TestMic", true, false) == null:
+		_fail("The voice settings opened the microphone without a test button press")
+		return
 	# The listener makes the room; the talker joins it with the code the harness passes on.
 	game.connect_room(arguments[3], int(arguments[0]), arguments[1], false, arguments[4] if arguments.size() > 4 else "")
 	if not await _until(func(): return game.view.screen == "lobby" and game.voice.joined, "lobby"):
+		return
+	if game.voice._mic_open:
+		_fail("Joining a room opened the microphone before opt-in")
 		return
 	if role == "talker":
 		await _talk()

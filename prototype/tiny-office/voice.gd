@@ -15,9 +15,12 @@ extends Node
 ## data, so the library ships there as a plain file and is unpacked into the user folder on first
 ## use. That keeps every client a single executable, and a build without it simply has no voice.
 
+# SHA-256 of the bundled upstream TwoVoIP 7.0.2 libraries.
 const NATIVE := {
-	"Windows": ["res://voice_native/twovoip.windows.x86_64.bin", "twovoip.dll", "windows.x86_64"],
-	"Linux": ["res://voice_native/twovoip.linux.x86_64.bin", "twovoip.so", "linux.x86_64"],
+	"Windows": ["res://voice_native/twovoip.windows.x86_64.bin", "twovoip.dll", "windows.x86_64",
+		"2c4ac562cefacebad2642ed3eae0db0099e1703013329facaa6601e578cecc8f"],
+	"Linux": ["res://voice_native/twovoip.linux.x86_64.bin", "twovoip.so", "linux.x86_64",
+		"e17867ca7c35055f971442dfca748d4f5d6063fe42ef1e7365187a82509a5e8c"],
 }
 const CHUNK_MS := 10
 const RATE := 48000
@@ -129,6 +132,8 @@ static func load_native() -> bool:
 	hashing.start(HashingContext.HASH_SHA256)
 	hashing.update(data)
 	var digest := hashing.finish().hex_encode()
+	if digest != target[3]:
+		return false
 	var folder := "user://voice/" + digest.left(16)
 	var library := folder.path_join(target[1])
 	# Another copy of the game may already have this file open; an identical file is left as is.
@@ -190,7 +195,14 @@ func leave() -> void:
 
 ## The settings screen opens the microphone so the meter moves, without sending anything.
 func monitor(on: bool) -> void:
-	monitoring = on and available
+	var active := on and available
+	if monitoring == active:
+		return
+	monitoring = active
+	talking = false
+	_hang = 0.0
+	_release = 0.0
+	_history.clear()
 	_sync_mic()
 
 func set_mic_muted(on: bool) -> void:
@@ -292,7 +304,7 @@ func _capture_microphone(delta: float) -> void:
 		_history.append(clean)
 		if _history.size() > LEAD_CHUNKS + 1:
 			_history.pop_front()
-		if not joined or mic_muted:
+		if monitoring or not joined or mic_muted:
 			continue
 		var wants := false
 		match mode():

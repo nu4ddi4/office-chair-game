@@ -55,7 +55,7 @@ def run(godot, root):
     mismatch = root / "client-mismatch"
     client_project(current, server_version)
     client_project(old, "0.3.0")
-    client_project(mismatch, "0.3.0", "tiny-office-test-old")
+    client_project(mismatch, "0.3.4", "tiny-office-6")
     public = root / "public"
     release = public / server_version
     release.mkdir(parents=True)
@@ -87,7 +87,7 @@ def run(godot, root):
         server = launch(stack, base + [str(PROJECT), "--", "--server", "--config", str(config)], server_log)
         wait_for(server, server_log, "TINY_OFFICE_READY")
         scenarios = [
-            ("current", current), ("legacy-6", old), ("legacy-5", old), ("legacy-1", old), ("legacy-2", old),
+            ("current", current), ("legacy-7", old), ("legacy-6", old), ("legacy-5", old), ("legacy-1", old), ("legacy-2", old),
             ("legacy-3", old), ("legacy-4", old), ("bad-key", old), ("skip", old),
             ("download", old), ("required", mismatch), ("bad-package", old),
         ]
