@@ -157,7 +157,6 @@ func configure(owner_node: Node3D) -> void:
 	sheet.custom_minimum_size.x = 500
 	sheet.offset_top = 36
 	form = VBoxContainer.new()
-	form.add_theme_constant_override("separation", 10)
 	sheet.add_child(form)
 	stamp_mark = UiKit.StampMark.new()
 	stamp_mark.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -293,6 +292,7 @@ func _clear_form() -> void:
 	_live_meter = null
 	_rebinding = &""
 	_rebind_button = null
+	form.add_theme_constant_override("separation", 10)
 	if _voice() != null:
 		_voice().monitor(false)
 	for child in form.get_children():
@@ -1068,6 +1068,7 @@ func _voice_settings() -> void:
 	if voice == null or not voice.available:
 		_label(form, "이 컴퓨터에서는 음성 대화를 쓸 수 없습니다.", 24, MUTED)
 		return
+	form.add_theme_constant_override("separation", 4)
 	var modes = HBoxContainer.new()
 	modes.add_theme_constant_override("separation", 10)
 	form.add_child(modes)
