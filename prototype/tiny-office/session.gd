@@ -88,7 +88,6 @@ func _ready() -> void:
 		Engine.max_fps = 60
 		_open_server()
 		return
-	_install_controls()
 	client_history = ConnectHistory.new()
 	view = View.new()
 	add_child(view)
@@ -138,16 +137,6 @@ func show_release_update() -> void:
 	update_required = false
 	from_release = true
 	view.show_update(update_offer.version, update_offer.asset.file, false, false, "", "", true)
-
-func _install_controls() -> void:
-	var keys = {&"forward": KEY_W, &"back": KEY_S, &"left": KEY_A, &"right": KEY_D, &"jump": KEY_SPACE, &"interact": KEY_E, &"camera": KEY_V, &"talk": KEY_T, &"mute_mic": KEY_M}
-	for key in keys:
-		if InputMap.has_action(key):
-			continue
-		InputMap.add_action(key)
-		var event = InputEventKey.new()
-		event.physical_keycode = keys[key]
-		InputMap.action_add_event(key, event)
 
 func _open_server() -> void:
 	var args = OS.get_cmdline_user_args()
@@ -600,6 +589,7 @@ func _spawn_runners(graphics: bool) -> void:
 		var runner = Runner.new()
 		add_child(runner)
 		runner.configure(i, graphics)
+		runner.show_headset(voice != null and voice.available)
 		runner.position = _spawn_point(i)
 		runners.append(runner)
 
@@ -913,9 +903,11 @@ func _process(delta: float) -> void:
 		remote.position = remote_position
 	else:
 		remote.position = remote.position.lerp(remote_position, 1.0 - exp(-delta * 19.0))
-	actor.animate_runner(actor.direction, delta, not first_person)
 	if voice != null:
 		voice.place(remote.position + Vector3.UP * 0.1 if remote_visible else view.camera.global_position)
+		actor.talk = voice.level if voice.talking else 0.0
+		remote.talk = voice.remote_level if voice.remote_talking and not voice.coworker_muted else 0.0
+	actor.animate_runner(actor.direction, delta, not first_person)
 	remote.animate_runner(remote_direction, delta, remote_visible)
 	view.follow(actor.position, camera_yaw, camera_pitch, first_person, delta)
 	if latest_state.is_empty():

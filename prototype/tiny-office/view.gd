@@ -83,11 +83,15 @@ var _wipe: ColorRect
 var intercom
 var _voice_waves: Label3D
 var _live_meter
+## The action waiting for a key on the controls page, and its keycap.
+var _rebinding := &""
+var _rebind_button
 
 func configure(owner_node: Node3D) -> void:
 	session = owner_node
 	settings = Settings.new()
 	settings.load_saved()
+	settings.apply_keys()
 	settings.apply_system()
 	camera = Camera3D.new()
 	camera.near = 0.012
@@ -155,6 +159,7 @@ func configure(owner_node: Node3D) -> void:
 	intercom.offset_top = -122
 	intercom.offset_bottom = -30
 	intercom.rotation = -0.015
+	_refresh_keys()
 	history = session.get("client_history")
 	var last: Dictionary = history.latest() if history != null else {}
 	if session.uses_public_server():
@@ -262,6 +267,8 @@ func _field(parent: Control, caption: String, value: String, limit: int) -> Line
 
 func _clear_form() -> void:
 	_live_meter = null
+	_rebinding = &""
+	_rebind_button = null
 	if _voice() != null:
 		_voice().monitor(false)
 	for child in form.get_children():
@@ -530,7 +537,7 @@ func _voice_question(participants: int) -> void:
 	yes.name = "VoiceHeadphones"
 	yes.font_size = 20
 	yes.custom_minimum_size.y = 44
-	var no = _button(answers, "스피커, T 누르고 말하기", answer.bind(1, false), false, UiKit.PEN)
+	var no = _button(answers, "스피커, %s 누르고 말하기" % settings.key_name(&"talk"), answer.bind(1, false), false, UiKit.PEN)
 	no.name = "VoiceSpeakers"
 	no.font_size = 20
 	no.custom_minimum_size.y = 44
@@ -596,7 +603,7 @@ func show_pause(pause: bool) -> void:
 		form.add_child(checks)
 		var mic = UiKit.PenCheck.new()
 		mic.name = "MuteMic"
-		mic.text = "내 마이크 끄기 (M)"
+		mic.text = "내 마이크 끄기 (%s)" % settings.key_name(&"mute_mic")
 		mic.button_pressed = voice.mic_muted
 		checks.add_child(mic)
 		mic.toggled.connect(func(on: bool) -> void:
@@ -623,15 +630,18 @@ func show_settings(back: String, page := "general") -> void:
 	var tabs = HBoxContainer.new()
 	tabs.add_theme_constant_override("separation", 12)
 	form.add_child(tabs)
-	for tab in [["general", "기본"], ["voice", "음성"]]:
+	for tab in [["general", "기본"], ["controls", "조작"], ["voice", "음성"]]:
 		var stamp = _button(tabs, tab[1], func() -> void: show_settings(back, tab[0]), tab[0] == page, UiKit.PEN)
 		stamp.name = "Tab" + tab[0].capitalize()
 		stamp.font_size = 22
 		stamp.custom_minimum_size = Vector2(110, 46)
-	if page == "voice":
-		_voice_settings()
-	else:
-		_general_settings()
+	match page:
+		"voice":
+			_voice_settings()
+		"controls":
+			_controls_settings()
+		_:
+			_general_settings()
 	_button(form, "저장하고 돌아가기", func() -> void:
 		settings.save()
 		if _settings_back == "pause":
@@ -641,7 +651,6 @@ func show_settings(back: String, page := "general") -> void:
 	)
 
 func _general_settings() -> void:
-	_slider_row("마우스 감도", 0.3, 2.5, 0.05, settings.sensitivity, func(value): settings.sensitivity = value, func(value): return "%.2f배" % value)
 	_slider_row("시야각", 60.0, 95.0, 1.0, settings.fov, func(value):
 		settings.fov = value
 		camera.fov = value
@@ -650,23 +659,18 @@ func _general_settings() -> void:
 		settings.volume = value
 		settings.apply_system()
 	, func(value): return "%d%%" % int(round(value * 100.0)))
-	var checks = HBoxContainer.new()
-	checks.add_theme_constant_override("separation", 30)
-	form.add_child(checks)
-	var invert = UiKit.PenCheck.new()
-	invert.text = "상하 반전"
-	invert.custom_minimum_size.x = 150
-	invert.button_pressed = settings.invert_y
-	checks.add_child(invert)
-	invert.toggled.connect(func(on: bool) -> void:
-		settings.invert_y = on
-		play_sound("check")
+	_device_row("OutputDevice", "출력 장치", AudioServer.get_output_device_list(), settings.output_device, func(device: String) -> void:
+		settings.output_device = device
+		settings.apply_system()
+		if _voice() != null:
+			# Echo cancellation measures the new device's delay.
+			_voice().apply_settings()
 	)
 	var full = UiKit.PenCheck.new()
 	full.text = "전체 화면"
 	full.custom_minimum_size.x = 150
 	full.button_pressed = settings.fullscreen
-	checks.add_child(full)
+	form.add_child(full)
 	full.toggled.connect(func(on: bool) -> void:
 		settings.fullscreen = on
 		settings.apply_system()
@@ -690,6 +694,83 @@ func _general_settings() -> void:
 		stamp.custom_minimum_size = Vector2(96, 48)
 		stamps.append(stamp)
 
+## The controls page: the mouse, then every key as a keycap. Click a key, press the new one.
+func _controls_settings() -> void:
+	_slider_row("마우스 감도", 0.3, 2.5, 0.05, settings.sensitivity, func(value): settings.sensitivity = value, func(value): return "%.2f배" % value)
+	var grid = GridContainer.new()
+	grid.name = "KeyGrid"
+	grid.columns = 4
+	grid.add_theme_constant_override("h_separation", 10)
+	grid.add_theme_constant_override("v_separation", 0)
+	form.add_child(grid)
+	for action in Settings.ACTIONS:
+		var caption = _label(grid, action[1], 22, INK)
+		caption.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		var cap = UiKit.KeyButton.new()
+		cap.name = "Key_" + String(action[0])
+		cap.key = settings.key_name(action[0])
+		grid.add_child(cap)
+		_wire_sounds(cap)
+		cap.pressed.connect(func() -> void:
+			var again: bool = _rebinding == action[0]
+			if _rebind_button != null and is_instance_valid(_rebind_button):
+				_rebind_button.listening = false
+			_rebinding = &"" if again else action[0]
+			_rebind_button = null if again else cap
+			cap.listening = not again
+		)
+	# The last row has a free half: the mouse inversion sits there.
+	var invert = UiKit.PenCheck.new()
+	invert.text = "마우스 상하 반전"
+	invert.button_pressed = settings.invert_y
+	invert.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	grid.add_child(invert)
+	grid.add_child(Control.new())
+	invert.toggled.connect(func(on: bool) -> void:
+		settings.invert_y = on
+		play_sound("check")
+	)
+	var foot = HBoxContainer.new()
+	form.add_child(foot)
+	var hint = _label(foot, "키를 누른 뒤 새 키를 누르세요 · Esc 취소", 20, MUTED)
+	hint.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var reset = _link(foot, "기본값으로", func() -> void:
+		settings.keys = Settings.default_keys()
+		settings.apply_keys()
+		_refresh_keys()
+		show_settings(_settings_back, "controls")
+	, UiKit.RED_INK)
+	reset.name = "ResetKeys"
+
+## Takes the next key press for the action being rebound, before the game sees it.
+func _input(event: InputEvent) -> void:
+	if _rebinding == &"" or not event is InputEventKey or not event.pressed or event.echo:
+		return
+	get_viewport().set_input_as_handled()
+	var physical: int = event.physical_keycode if event.physical_keycode != KEY_NONE else event.keycode
+	if physical != KEY_ESCAPE and not physical in Settings.RESERVED_KEYS:
+		settings.bind_key(_rebinding, physical)
+		_refresh_keys()
+		play_sound("check")
+		show_settings(_settings_back, "controls")
+		return
+	if _rebind_button != null and is_instance_valid(_rebind_button):
+		_rebind_button.listening = false
+	_rebinding = &""
+	_rebind_button = null
+
+## Every place that shows a key reads it from the bindings.
+func _refresh_keys() -> void:
+	var move := " ".join([settings.key_name(&"forward"), settings.key_name(&"left"), settings.key_name(&"back"), settings.key_name(&"right")])
+	if key_strip != null:
+		key_strip.keys = [[move, "이동"], [settings.key_name(&"jump"), "점프"], [settings.key_name(&"interact"), "조작"], [settings.key_name(&"camera"), "시점"], ["Esc", "메뉴"]]
+		key_strip.queue_redraw()
+	if intercom != null:
+		intercom.talk_key = settings.key_name(&"talk")
+		intercom.mute_key = settings.key_name(&"mute_mic")
+	if _marker != null:
+		_marker.get_node("Letter").text = settings.key_name(&"interact")
+
 func _voice():
 	return session.get("voice") if session != null else null
 
@@ -700,12 +781,11 @@ func _voice_settings() -> void:
 	if voice == null or not voice.available:
 		_label(form, "이 컴퓨터에서는 음성 대화를 쓸 수 없습니다.", 24, MUTED)
 		return
-	_label(form, "말하는 방법", 24, INK)
 	var modes = HBoxContainer.new()
 	modes.add_theme_constant_override("separation", 10)
 	form.add_child(modes)
 	var stamps: Array = []
-	for choice in [[0, "끄기"], [1, "T 누르고 말하기"], [2, "자동 감지"]]:
+	for choice in [[0, "끄기"], [1, "%s 누르고 말하기" % settings.key_name(&"talk")], [2, "자동 감지"]]:
 		var stamp = _button(modes, choice[1], func() -> void:
 			settings.voice_mode = choice[0]
 			voice.apply_settings()
@@ -769,7 +849,48 @@ func _voice_settings() -> void:
 		settings.voice_volume = value
 		voice.apply_settings()
 	, func(value): return "%d%%" % int(round(value * 100.0)))
+	_device_row("InputDevice", "마이크", AudioServer.get_input_device_list(), settings.input_device, func(device: String) -> void:
+		settings.input_device = device
+		voice.apply_settings()
+	)
 	voice.monitor(true)
+
+## A device picker: arrows step through what the system offers; the name sits on a paper label.
+func _device_row(row_name: String, caption: String, devices: PackedStringArray, current: String, apply: Callable) -> void:
+	var names := Array(devices)
+	if not "Default" in names:
+		names.push_front("Default")
+	var row = HBoxContainer.new()
+	row.name = row_name
+	row.add_theme_constant_override("separation", 8)
+	form.add_child(row)
+	var head = _label(row, caption, 24, INK)
+	head.custom_minimum_size.x = 112
+	var shown = _label(row, "", 20, UiKit.PEN)
+	shown.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	shown.clip_text = true
+	shown.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	shown.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	var at := [maxi(0, names.find(current))]
+	var describe := func() -> void:
+		var name: String = names[at[0]]
+		shown.text = "시스템 기본" if name == "Default" else name
+		shown.tooltip_text = shown.text
+	describe.call()
+	if not current in names:
+		# Saved but unplugged: say so instead of pretending the default was chosen.
+		shown.text = current + " (연결 안 됨)"
+	for step in [-1, 1]:
+		var arrow = _button(row, "◀" if step < 0 else "▶", func() -> void:
+			at[0] = posmod(at[0] + step, names.size())
+			describe.call()
+			apply.call(names[at[0]])
+		, false, UiKit.PEN)
+		arrow.name = "Previous" if step < 0 else "Next"
+		arrow.font_size = 18
+		arrow.custom_minimum_size = Vector2(52, 44)
+		if step < 0:
+			row.move_child(arrow, 1)
 
 func _slider_row(caption: String, low: float, high: float, step: float, value: float, apply: Callable, describe: Callable) -> void:
 	var head = HBoxContainer.new()
@@ -1331,7 +1452,11 @@ func update_expedition(progress: Dictionary, at: Vector3, seconds: int, prompt: 
 		current_help.text = "열린 길을 따라 선반으로 올라가세요."
 	# A prompt goes to the keycap under the crosshair; the strip keeps the general hint.
 	var acting := not prompt.is_empty() and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED
-	key_prompt.set_prompt(prompt if acting else "")
+	# Prompts are written with the default E; show the key this player actually uses.
+	var shown := prompt
+	if shown.begins_with("E  "):
+		shown = settings.key_name(&"interact") + shown.substr(1)
+	key_prompt.set_prompt(shown if acting else "")
 	guidance.visible = not acting
 	_prompt_at = _prompt_target(prompt) if acting else Vector3.ZERO
 	_goal_at = Vector3.ZERO

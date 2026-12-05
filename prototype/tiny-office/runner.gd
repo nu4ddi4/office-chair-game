@@ -29,6 +29,12 @@ var air_time := 0.0
 var fall_speed := 0.0
 var was_airborne := false
 var grounded = false
+## How loud this worker is talking (0..1). The head moves with it and the headset lamp lights.
+var talk := 0.0
+var headset: Node3D
+var _talk_shown := 0.0
+var _talk_nod: TalkNod
+var _mic_lamp: StandardMaterial3D
 var coyote = 0.0
 var jump_buffer = 0.0
 
@@ -125,6 +131,74 @@ func animate_runner(motion: Vector2, delta: float, visible_runner: bool) -> void
 	animator.speed_scale = lerpf(0.8, 1.2, pace) if wanted == "walk" or wanted == "run" else 1.0
 	# Lean into the run.
 	pose.rotation.x = lerpf(pose.rotation.x, 0.0 if airborne else -0.08 * pace, minf(delta * 10, 1))
+	# Talking: syllables come in fast, the head settles more slowly between them.
+	_talk_shown = lerpf(_talk_shown, talk, minf(delta * (30.0 if talk > _talk_shown else 7.0), 1.0))
+	_talk_nod.amount = _talk_shown if headset.visible else 0.0
+	var lit := clampf(_talk_shown * 4.0, 0.0, 1.0) if headset.visible else 0.0
+	_mic_lamp.albedo_color = Color("#3d4a3a").lerp(Color("#8dff6e"), lit)
+	_mic_lamp.emission_energy_multiplier = lit * 3.0
+
+## A chunky office headset on the head bone: band, two cups in the player's colour, and a mic
+## boom whose tip lights green while this worker talks. Hidden when voice chat is unavailable.
+func _build_headset(skeleton: Skeleton3D, slot: int) -> void:
+	var mount := BoneAttachment3D.new()
+	mount.bone_name = "Head"
+	skeleton.add_child(mount)
+	headset = Node3D.new()
+	headset.name = "Headset"
+	headset.visible = false
+	mount.add_child(headset)
+	var plastic := StandardMaterial3D.new()
+	plastic.albedo_color = Color("#2d3237")
+	plastic.roughness = 0.55
+	var accent := StandardMaterial3D.new()
+	accent.albedo_color = Color("#3cbcaf") if slot == 0 else Color("#f28a45")
+	accent.roughness = 0.6
+	_mic_lamp = StandardMaterial3D.new()
+	_mic_lamp.albedo_color = Color("#3d4a3a")
+	_mic_lamp.emission_enabled = true
+	_mic_lamp.emission = Color("#8dff6e")
+	_mic_lamp.emission_energy_multiplier = 0.0
+	# The head spans x ±0.44, y 0..1.07, z -0.55..0.50 in head space; the face looks along +Z.
+	_headset_box(Vector3(0.98, 0.08, 0.16), Vector3(0, 1.0, -0.04), plastic)
+	for side in [-1.0, 1.0]:
+		_headset_box(Vector3(0.08, 0.5, 0.15), Vector3(side * 0.47, 0.76, -0.04), plastic)
+		var cup := MeshInstance3D.new()
+		var cylinder := CylinderMesh.new()
+		cylinder.top_radius = 0.2
+		cylinder.bottom_radius = 0.2
+		cylinder.height = 0.14
+		cylinder.radial_segments = 16
+		cup.mesh = cylinder
+		cup.material_override = accent
+		cup.rotation.z = PI / 2.0
+		cup.position = Vector3(side * 0.52, 0.45, -0.02)
+		headset.add_child(cup)
+	# Boom from the left cup round to the mouth.
+	var boom := _headset_box(Vector3(0.06, 0.06, 0.58), Vector3(-0.47, 0.3, 0.26), plastic)
+	boom.rotation = Vector3(0.28, 0.42, 0)
+	var tip := MeshInstance3D.new()
+	var bead := SphereMesh.new()
+	bead.radius = 0.075
+	bead.height = 0.15
+	tip.mesh = bead
+	tip.material_override = _mic_lamp
+	tip.position = Vector3(-0.3, 0.2, 0.55)
+	headset.add_child(tip)
+
+func _headset_box(extent: Vector3, at: Vector3, material: Material) -> MeshInstance3D:
+	var part := MeshInstance3D.new()
+	var box := BoxMesh.new()
+	box.size = extent
+	part.mesh = box
+	part.material_override = material
+	part.position = at
+	headset.add_child(part)
+	return part
+
+func show_headset(on: bool) -> void:
+	if headset != null:
+		headset.visible = on
 
 func _kick(amount: Vector3) -> void:
 	squash_velocity += amount * 20.0
@@ -170,6 +244,10 @@ func _build_visual(slot: int) -> void:
 	model.add_child(animator)
 	animator.add_animation_library("", _animations())
 	animator.play("idle")
+	var skeleton: Skeleton3D = model.find_children("*", "Skeleton3D", true, false)[0]
+	_talk_nod = TalkNod.new()
+	skeleton.add_child(_talk_nod)
+	_build_headset(skeleton, slot)
 
 	# Blob shadow straight below the runner, kept level and out of the body's rotation.
 	shadow = MeshInstance3D.new()
@@ -237,3 +315,29 @@ static func _animations() -> AnimationLibrary:
 		_library.add_animation(key, clip)
 		source.free()
 	return _library
+
+
+## Nods and tilts the head on top of whatever the body animation is doing, by `amount`.
+class TalkNod extends SkeletonModifier3D:
+	var amount := 0.0
+	var _t := 0.0
+	var _head := -1
+	var _neck := -1
+
+	func _process_modification_with_delta(delta: float) -> void:
+		var skeleton := get_skeleton()
+		if skeleton == null:
+			return
+		if _head < 0:
+			_head = skeleton.find_bone("Head")
+			_neck = skeleton.find_bone("Neck")
+		_t += delta
+		if amount < 0.01 or _head < 0:
+			return
+		# Chin lifts on loud syllables, with a slow side-to-side sway while the talk goes on.
+		var lift := Quaternion(Vector3.RIGHT, -amount * 0.2)
+		var sway := Quaternion(Vector3.FORWARD, sin(_t * 4.7) * 0.1 * minf(amount * 2.0, 1.0))
+		skeleton.set_bone_pose_rotation(_head, skeleton.get_bone_pose_rotation(_head) * lift * sway)
+		if _neck >= 0:
+			var bob := Quaternion(Vector3.RIGHT, sin(_t * 9.0) * 0.05 * amount)
+			skeleton.set_bone_pose_rotation(_neck, skeleton.get_bone_pose_rotation(_neck) * bob)

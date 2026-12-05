@@ -508,7 +508,9 @@ class LogoTape extends Control:
 
 ## The keys the game uses, drawn as keycaps with a pen caption under each.
 class KeyStrip extends Control:
-	const KEYS := [["W A S D", "이동"], ["Space", "점프"], ["E", "조작"], ["V", "시점"], ["Esc", "메뉴"]]
+	## [label, caption] pairs; the view fills them from the key bindings. The camera key is third
+	## from the end and its caption says which view it switches to.
+	var keys := [["W A S D", "이동"], ["Space", "점프"], ["E", "조작"], ["V", "시점"], ["Esc", "메뉴"]]
 	var first_person := false
 
 	func _get_minimum_size() -> Vector2:
@@ -518,11 +520,12 @@ class KeyStrip extends Control:
 		var display := get_theme_font("font", "Display")
 		var hand := get_theme_font("font", "Hand")
 		var x := 0.0
-		for key in KEYS:
+		for index in keys.size():
+			var key: Array = keys[index]
 			var width := maxf(48.0, UiKit.text_width(display, key[0], 18) + 26)
 			UiKit.keycap(self, display, Rect2(Vector2(x, 0), Vector2(width, 40)), key[0], 18)
 			var caption: String = key[1]
-			if key[0] == "V":
+			if index == keys.size() - 2:
 				caption = "3인칭" if first_person else "1인칭"
 			UiKit.centered(self, hand, Vector2(x + width / 2.0, 66), caption, 24, Color("#f8f6ef"), 6, Color(0, 0, 0, 0.55))
 			x += width + 18
@@ -536,7 +539,7 @@ class KeyPrompt extends Control:
 
 	func set_prompt(value: String) -> void:
 		var parts := value.split("  ", false, 1)
-		if parts.size() == 2 and parts[0].length() <= 3:
+		if parts.size() == 2 and parts[0].length() <= 10:
 			key = parts[0]
 			action = parts[1]
 		else:
@@ -556,7 +559,7 @@ class KeyPrompt extends Control:
 		var press := clampf(sin(Time.get_ticks_msec() / 260.0) * 2.0, 0.0, 1.0)
 		draw_set_transform(size / 2.0, 0.0, Vector2(scale, scale))
 		var label_width: float = UiKit.text_width(display, action, 28)
-		var key_width := 56.0 if not key.is_empty() else 0.0
+		var key_width := maxf(56.0, UiKit.text_width(display, key, 26) + 28) if not key.is_empty() else 0.0
 		var total := key_width + 16 + label_width
 		var x := -total / 2.0
 		var fade := Color(1, 1, 1, _t)
@@ -662,6 +665,8 @@ class Intercom extends Control:
 	var level := 0.0
 	var coworker := false
 	var mate_color := UiKit.ORANGE
+	var talk_key := "T"
+	var mute_key := "M"
 	var _t := 0.0
 	var _waves := 0.0
 
@@ -703,12 +708,14 @@ class Intercom extends Control:
 		var line := 32.0
 		if muted:
 			draw_string(hand, Vector2(x, line), "마이크 꺼짐", HORIZONTAL_ALIGNMENT_LEFT, -1, 22, UiKit.RED_INK)
-			UiKit.keycap(self, display, Rect2(Vector2(size.x - 44, 8), Vector2(32, 28)), "M", 16)
+			var mute_width := maxf(32.0, UiKit.text_width(display, mute_key, 16) + 14)
+			UiKit.keycap(self, display, Rect2(Vector2(size.x - 12 - mute_width, 8), Vector2(mute_width, 28)), mute_key, 16)
 		else:
 			match mode:
 				Mode.PUSH:
-					UiKit.keycap(self, display, Rect2(Vector2(x, 8), Vector2(32, 28)), "T", 16, 1.0 if sending else 0.0)
-					draw_string(hand, Vector2(x + 40, line), "누르고 말하기", HORIZONTAL_ALIGNMENT_LEFT, -1, 21, UiKit.INK)
+					var talk_width := maxf(32.0, UiKit.text_width(display, talk_key, 16) + 14)
+					UiKit.keycap(self, display, Rect2(Vector2(x, 8), Vector2(talk_width, 28)), talk_key, 16, 1.0 if sending else 0.0)
+					draw_string(hand, Vector2(x + talk_width + 8, line), "누르고 말하기", HORIZONTAL_ALIGNMENT_LEFT, -1, 21, UiKit.INK)
 				Mode.AUTO:
 					draw_string(hand, Vector2(x, line), "말하면 전송", HORIZONTAL_ALIGNMENT_LEFT, -1, 22, UiKit.INK)
 				Mode.OFF:
@@ -784,3 +791,40 @@ class VuMeter extends Control:
 		draw_line(pivot, pivot + Vector2.from_angle(needle_angle) * (radius - 8), UiKit.INK, 3.0, true)
 		# Glass glare.
 		draw_line(face.position + Vector2(14, 10), face.position + Vector2(face.size.x * 0.45, 10), Color(1, 1, 1, 0.5), 3.0, true)
+
+
+## A key on the controls page. Click it, then press the new key; it blinks while it waits.
+class KeyButton extends Button:
+	var key := ""
+	var listening := false:
+		set(value):
+			listening = value
+			queue_redraw()
+	var _hover := 0.0
+	var _t := 0.0
+
+	func _init() -> void:
+		UiKit.flatten(self)
+		custom_minimum_size = Vector2(92, 46)
+		mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+
+	func _process(delta: float) -> void:
+		_t += delta
+		var hover := 1.0 if is_hovered() or has_focus() else 0.0
+		if listening or not is_equal_approx(_hover, hover):
+			_hover = move_toward(_hover, hover, delta * 9.0)
+			queue_redraw()
+
+	func _draw() -> void:
+		var display := get_theme_font("font", "Display")
+		var label := key
+		var press := 0.0
+		if listening:
+			label = "?" if fmod(_t, 0.8) < 0.4 else "…"
+			press = 1.0
+		var width := clampf(UiKit.text_width(display, label, 20) + 30, 56.0, size.x - 4)
+		var rect := Rect2(Vector2((size.x - width) / 2.0, 2 - 2 * _hover), Vector2(width, size.y - 12))
+		if listening:
+			# A red pen circle round the key that is waiting for a press.
+			draw_arc(rect.get_center() + Vector2(0, 4), maxf(rect.size.x, rect.size.y) * 0.62, 0, TAU, 32, UiKit.RED_INK, 2.5, true)
+		UiKit.keycap(self, display, rect, label, 20, press)

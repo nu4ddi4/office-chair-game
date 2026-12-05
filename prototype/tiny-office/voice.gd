@@ -58,6 +58,8 @@ var level := 0.0
 var noise_floor := 0.01
 ## True while the coworker's voice is arriving.
 var remote_talking := false
+## How loud the coworker's voice is right now (0..1), for their worker's head and the meters.
+var remote_level := 0.0
 
 var _mic_open := false
 var _conditioner: Object
@@ -180,6 +182,7 @@ func leave() -> void:
 	joined = false
 	talking = false
 	remote_talking = false
+	remote_level = 0.0
 	_player.stop()
 	_output = null
 	_playback = null
@@ -202,6 +205,16 @@ func apply_settings() -> void:
 	if not available:
 		return
 	_player.volume_db = linear_to_db(maxf(float(settings.voice_volume), 0.0001))
+	var device: String = settings.input_device if settings.input_device in AudioServer.get_input_device_list() else "Default"
+	if AudioServer.input_device != device:
+		# A new microphone may run at another rate: close it and build the conditioner afresh.
+		if _mic_open:
+			AudioServer.set_input_device_active(false)
+			_mic_open = false
+			level = 0.0
+		AudioServer.input_device = device
+		_conditioner = null
+		_encoder = null
 	if _conditioner != null:
 		_configure_conditioner()
 	_sync_mic()
@@ -218,6 +231,7 @@ func _sync_mic() -> void:
 	_mic_open = want
 	talking = false
 	if want:
+		AudioServer.set_input_device_active(true)
 		if _conditioner == null:
 			_conditioner = ClassDB.instantiate("TwoVoipWebRTCConditioner")
 			_conditioner.initialize(CHUNK_MS, AudioServer.get_input_mix_rate(), RATE, 1)
@@ -230,7 +244,6 @@ func _sync_mic() -> void:
 			_encoder.set_inband_perc(10)
 		_configure_conditioner()
 		_history.clear()
-		AudioServer.set_input_device_active(true)
 	else:
 		AudioServer.set_input_device_active(false)
 		level = 0.0
@@ -379,8 +392,14 @@ func _update_playback() -> void:
 func _feed_output(delta: float) -> void:
 	var ready := _output_capacity - _output.get_frames_available()
 	var want := int(clampf(delta * 1500.0, OUTPUT_MIN_MS, OUTPUT_MAX_MS) * RATE / 1000.0)
+	remote_level = maxf(remote_level - delta * 2.5, 0.0)
 	if ready < want:
-		_output.push_buffer(_playback.mix_audio(1.0, want - ready))
+		var audio: PackedVector2Array = _playback.mix_audio(1.0, want - ready)
+		_output.push_buffer(audio)
+		var peak := 0.0
+		for i in range(0, audio.size(), 8):
+			peak = maxf(peak, absf(audio[i].x))
+		remote_level = maxf(remote_level, minf(peak * 2.5, 1.0))
 
 ## Where the coworker's voice comes from: their worker during a run, otherwise right at the camera.
 func place(at: Vector3) -> void:
