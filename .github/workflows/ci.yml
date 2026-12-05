@@ -38,6 +38,8 @@ jobs:
           python3 prototype/tiny-office/tests/test_connect_history.py --godot godot
           python3 prototype/tiny-office/tests/test_expedition.py --godot godot
           python3 prototype/tiny-office/tests/test_updates.py --godot godot
+          python3 prototype/tiny-office/tests/test_voice.py --godot godot
+          python3 prototype/tiny-office/tests/test_rooms.py --godot godot
           python3 prototype/tiny-office/tests/test_packaging.py
       - name: Build and verify checksums
         run: |
@@ -107,5 +109,5 @@ jobs:
           sha256sum -c SHA256SUMS.txt
           gh release create "SmallBusiness-v$VERSION" --repo "$GITHUB_REPOSITORY" \
             --target "$GITHUB_SHA" --title "SMALL BUSINESS $VERSION" \
-            --notes "Windows x64, Debian/Ubuntu amd64, Linux amd64 and dedicated server." \
+            --notes "Windows x64, Debian/Ubuntu amd64, Linux amd64 and dedicated server. Online play requires a server running the same game protocol." \
             --latest ./*
