@@ -525,7 +525,7 @@ class KeyStrip extends Control:
 			var width := maxf(48.0, UiKit.text_width(display, key[0], 18) + 26)
 			UiKit.keycap(self, display, Rect2(Vector2(x, 0), Vector2(width, 40)), key[0], 18)
 			var caption: String = key[1]
-			if index == keys.size() - 2:
+			if caption == "시점":
 				caption = "3인칭" if first_person else "1인칭"
 			UiKit.centered(self, hand, Vector2(x + width / 2.0, 66), caption, 24, Color("#f8f6ef"), 6, Color(0, 0, 0, 0.55))
 			x += width + 18
@@ -664,6 +664,8 @@ class Intercom extends Control:
 	var sending := false
 	var level := 0.0
 	var coworker := false
+	## The coworker is muted on this computer: the speaker cone gets a red cross.
+	var mate_muted := false
 	var mate_color := UiKit.ORANGE
 	var talk_key := "T"
 	var mute_key := "M"
@@ -730,7 +732,12 @@ class Intercom extends Control:
 			var alpha := _waves * (1.0 - phase * 0.6)
 			if alpha > 0.02:
 				draw_arc(mouth + Vector2(4, 0), radius, -0.8, 0.8, 10, Color(mate_color, alpha), 3.0, true)
-		draw_string(hand, Vector2(x + 44, size.y - 16), "동료", HORIZONTAL_ALIGNMENT_LEFT, -1, 21, Color(UiKit.INK, 0.45 + 0.55 * _waves))
+		if mate_muted:
+			draw_line(mouth + Vector2(-10, -12), mouth + Vector2(14, 12), UiKit.RED_INK, 4.0, true)
+			draw_line(mouth + Vector2(-10, 12), mouth + Vector2(14, -12), UiKit.RED_INK, 4.0, true)
+			draw_string(hand, Vector2(x + 44, size.y - 16), "동료 음소거", HORIZONTAL_ALIGNMENT_LEFT, -1, 21, UiKit.RED_INK)
+		else:
+			draw_string(hand, Vector2(x + 44, size.y - 16), "동료", HORIZONTAL_ALIGNMENT_LEFT, -1, 21, Color(UiKit.INK, 0.45 + 0.55 * _waves))
 
 
 ## A needle level meter for the microphone, with a red pen mark where voice detection starts.
@@ -828,3 +835,144 @@ class KeyButton extends Button:
 			# A red pen circle round the key that is waiting for a press.
 			draw_arc(rect.get_center() + Vector2(0, 4), maxf(rect.size.x, rect.size.y) * 0.62, 0, TAU, 32, UiKit.RED_INK, 2.5, true)
 		UiKit.keycap(self, display, rect, label, 20, press)
+
+
+## Hold the gesture key: four sticky notes round the crosshair. Nudge the mouse toward one and
+## let go to make that gesture; letting go in the middle cancels.
+class GestureWheel extends Control:
+	const CHOICES := [["안녕!", "손 흔들기"], ["저기!", "가리키기"], ["좋아!", "엄지 척"], ["와아!", "만세"]]
+	const DIRECTIONS := [Vector2(0, -1), Vector2(1, 0), Vector2(0, 1), Vector2(-1, 0)]
+	var choice := -1
+	var color := UiKit.TEAL
+	var _aim := Vector2.ZERO
+	var _t := 0.0
+	var _grow := [0.0, 0.0, 0.0, 0.0]
+
+	func open() -> void:
+		_aim = Vector2.ZERO
+		choice = -1
+		_t = 0.0
+		visible = true
+
+	func close() -> int:
+		visible = false
+		return choice
+
+	func steer(relative: Vector2) -> void:
+		_aim = (_aim + relative).limit_length(90.0)
+		if _aim.length() < 24.0:
+			choice = -1
+		else:
+			choice = posmod(int(round(_aim.angle() / (PI / 2.0))) + 1, 4)
+
+	func _process(delta: float) -> void:
+		if not visible:
+			return
+		_t = minf(_t + delta * 7.0, 1.0)
+		for i in 4:
+			_grow[i] = move_toward(_grow[i], 1.0 if i == choice else 0.0, delta * 10.0)
+		queue_redraw()
+
+	func _draw() -> void:
+		var ci := get_canvas_item()
+		var display := get_theme_font("font", "Display")
+		var hand := get_theme_font("font", "Hand")
+		var pop := 1.0 - pow(1.0 - _t, 3.0)
+		var center := size / 2.0
+		draw_set_transform(center, 0.0, Vector2(pop, pop))
+		# Hub: a pushpin head with a pen line to where the mouse leans.
+		draw_circle(Vector2.ZERO, 34, Color(0, 0, 0, 0.35))
+		draw_circle(Vector2.ZERO, 26, Color("#2d3237"))
+		if _aim.length() > 4.0:
+			draw_line(Vector2.ZERO, _aim * 0.3, color, 5.0, true)
+		draw_circle(_aim * 0.3, 7, color)
+		for i in 4:
+			var grow: float = _grow[i]
+			var at: Vector2 = DIRECTIONS[i] * (150.0 + grow * 10.0)
+			var note_size := Vector2(150, 84) * (1.0 + grow * 0.15)
+			var tilt := (0.05 if i % 2 == 0 else -0.04) * (1.0 + grow)
+			draw_set_transform(center + at * pop, tilt, Vector2(pop, pop))
+			var rect := Rect2(-note_size / 2.0, note_size)
+			var paper := Color("#ffe27a").lerp(color.lightened(0.35), grow)
+			UiKit.box(paper, 6, 8, Vector2(3, 6)).draw(ci, rect)
+			UiKit.tape(self, Vector2(0, rect.position.y + 2), 50, 16, tilt * -2.0, UiKit.TAPE, i + 3)
+			UiKit.centered(self, display, Vector2(0, -8), CHOICES[i][0], 30 + int(grow * 4.0), UiKit.INK)
+			UiKit.centered(self, hand, Vector2(0, 24), CHOICES[i][1], 20, Color(UiKit.INK, 0.7))
+		draw_set_transform(Vector2.ZERO)
+
+
+## The link to the server as an antenna's bars on a little plastic tag: more bars, better link.
+## Round trip in milliseconds underneath; loss is shown only when there is some.
+class SignalBars extends Control:
+	## Round trip in ms; below zero while there is no measurement yet.
+	var rtt := -1.0
+	## Share of packets lost, 0..1; below zero when the transport cannot tell.
+	var loss := -1.0
+
+	func _get_minimum_size() -> Vector2:
+		return Vector2(150, 46)
+
+	func show_link(next_rtt: float, next_loss: float) -> void:
+		if roundi(next_rtt) != roundi(rtt) or roundi(next_loss * 100.0) != roundi(loss * 100.0):
+			rtt = next_rtt
+			loss = next_loss
+			queue_redraw()
+
+	## 4 bars for a quick, clean link down to 1 for a poor one.
+	func bars() -> int:
+		if rtt < 0.0:
+			return 0
+		var count := 4 if rtt < 80.0 else (3 if rtt < 150.0 else (2 if rtt < 250.0 else 1))
+		if loss >= 0.05:
+			count -= 2
+		elif loss >= 0.02:
+			count -= 1
+		return clampi(count, 1, 4)
+
+	func _draw() -> void:
+		var ci := get_canvas_item()
+		var display := get_theme_font("font", "Display")
+		UiKit.box(Color("#d9d4c5"), 10, 6, Vector2(2, 4), 2, Color("#9e9886")).draw(ci, Rect2(Vector2.ZERO, size))
+		var count := bars()
+		var glow := Color("#5fc24f") if count >= 3 else (UiKit.HAZARD if count == 2 else UiKit.RED_INK)
+		for i in 4:
+			var tall := 8.0 + i * 7.0
+			var bar := Rect2(Vector2(14 + i * 11, size.y - 9 - tall), Vector2(7, tall))
+			UiKit.box(glow if i < count else Color("#8d8a7e"), 2).draw(ci, bar)
+		var text := "--" if rtt < 0.0 else "%dms" % roundi(rtt)
+		var color := UiKit.INK if count != 1 else UiKit.RED_INK
+		if loss >= 0.01:
+			UiKit.centered(self, display, Vector2(size.x - 48, 16), text, 18, color)
+			UiKit.centered(self, display, Vector2(size.x - 48, 34), "손실 %d%%" % roundi(loss * 100.0), 14, UiKit.RED_INK)
+		else:
+			UiKit.centered(self, display, Vector2(size.x - 48, size.y / 2.0), text, 20, color)
+
+
+## The aim mark in the middle of the screen; pings land where it points.
+class Crosshair extends Control:
+	enum Shape { OFF, DOT, CROSS, RING }
+	var shape: int = Shape.DOT
+	## Scale of the mark, 0.5..2.
+	var amount := 1.0
+	var color := Color.WHITE
+
+	func _draw() -> void:
+		var middle := size / 2.0
+		var r := 3.0 * amount
+		var edge := Color(0, 0, 0, 0.7)
+		match shape:
+			Shape.DOT:
+				draw_circle(middle, r + 1.5, edge)
+				draw_circle(middle, r, color)
+			Shape.CROSS:
+				var gap := 3.0 * amount
+				var arm := 8.0 * amount
+				for direction in [Vector2.RIGHT, Vector2.LEFT, Vector2.UP, Vector2.DOWN]:
+					draw_line(middle + direction * gap, middle + direction * (gap + arm), edge, 4.5, true)
+				for direction in [Vector2.RIGHT, Vector2.LEFT, Vector2.UP, Vector2.DOWN]:
+					draw_line(middle + direction * gap, middle + direction * (gap + arm), color, 2.0, true)
+			Shape.RING:
+				var radius := 7.0 * amount
+				draw_arc(middle, radius, 0.0, TAU, 32, edge, 4.0, true)
+				draw_arc(middle, radius, 0.0, TAU, 32, color, 2.0, true)
+				draw_circle(middle, 1.5, color)

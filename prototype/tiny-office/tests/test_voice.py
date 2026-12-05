@@ -3,6 +3,7 @@
 import argparse
 from contextlib import ExitStack
 import os
+import re
 from pathlib import Path
 import secrets
 import socket
@@ -45,6 +46,14 @@ def wait_for(process, log, marker):
     raise RuntimeError(f"Missing {marker} in {log.name}:\n" + log.read_text(encoding="utf-8", errors="replace"))
 
 
+def room_code(log):
+    """The first client makes the room and prints its code; the second joins with it."""
+    found = re.search(r"ROOM_CODE=([A-Z0-9]{6})", log.read_text(encoding="utf-8", errors="replace"))
+    if not found:
+        raise RuntimeError(f"No room code in {log.name}")
+    return found.group(1)
+
+
 def scenario(godot, root, transport):
     websocket = transport == "websocket"
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM if websocket else socket.SOCK_DGRAM) as probe:
@@ -64,7 +73,8 @@ def scenario(godot, root, transport):
         talker_log = root / "talker.log"
         listener = launch(stack, client + ["listener", address], listener_log)
         wait_for(listener, listener_log, "VOICE_TEST listener ready")
-        talker = launch(stack, client + ["talker", address], talker_log)
+        code = room_code(listener_log)
+        talker = launch(stack, client + ["talker", address, code], talker_log)
         for name, process in (("talker", talker), ("listener", listener)):
             code = process.wait(timeout=60)
             if code != 0:

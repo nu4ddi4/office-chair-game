@@ -3,6 +3,7 @@
 import argparse
 from contextlib import ExitStack
 import os
+import re
 from pathlib import Path
 import secrets
 import socket
@@ -76,7 +77,10 @@ def scenario(godot, root, role, transport):
         primary = launch(stack, client + [role, address], primary_log)
         if role == "primary":
             wait_for(primary, primary_log, "EXPEDITION_TEST checkpoint")
-            partner = launch(stack, client + ["partner", address], partner_log)
+            found = re.search(r"ROOM_CODE=([A-Z0-9]{6})", primary_log.read_text())
+            if not found:
+                raise RuntimeError("The primary did not print its room code")
+            partner = launch(stack, client + ["partner", address, found.group(1)], partner_log)
             if partner.wait(timeout=100) != 0:
                 raise RuntimeError("Partner failed")
             saved_connection(root, "partner", saved_port, key)

@@ -10,7 +10,7 @@
 
 ## 개발 및 빌드
 
-Godot 4.7.2 stable에서 `prototype/tiny-office/project.godot`을 엽니다. Windows에서는 `play.bat`로 개발용 클라이언트를 시작할 수 있습니다.
+Godot 4.7.2 stable에서 `prototype/tiny-office/project.godot`을 엽니다. Windows에서는 `play.bat`로 개발용 클라이언트를 시작할 수 있습니다. 시험용 서버는 `server.bat`로 켭니다. 처음 실행할 때 서버 키를 만들어 `prototype/tiny-office/server.cfg`에 저장하고(git에는 올라가지 않음), 접속 정보를 클립보드에 복사합니다. 게임 접속 화면 아래의 **서버 접속 줄 붙여넣기**로 채운 뒤 **방 만들기**를 누르고, 대기실의 방 코드를 동료에게 알려 줍니다.
 
 Linux에서 Godot 내보내기 템플릿과 Python 3, `dpkg-deb`를 준비하고 아래 명령을 실행하면 서버와 두 클라이언트를 모두 빌드합니다.
 

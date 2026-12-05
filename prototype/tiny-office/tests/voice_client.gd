@@ -1,6 +1,6 @@
 extends SceneTree
 
-## One side of the voice relay check. The talker encodes a tone into real Opus packets and sends
+## One side of the voice, ping and gesture relay check. The talker encodes a tone into real Opus packets and sends
 ## them through the server like a microphone would, plus packets the server must refuse; the
 ## listener checks what arrives. No microphone or speaker is used.
 
@@ -23,7 +23,8 @@ func _test() -> void:
 		return
 	# Never open a microphone in a test.
 	game.view.settings.voice_mode = Voice.Mode.OFF
-	game.connect_room(arguments[3], int(arguments[0]), arguments[1])
+	# The listener makes the room; the talker joins it with the code the harness passes on.
+	game.connect_room(arguments[3], int(arguments[0]), arguments[1], false, arguments[4] if arguments.size() > 4 else "")
 	if not await _until(func(): return game.view.screen == "lobby" and game.voice.joined, "lobby"):
 		return
 	if role == "talker":
@@ -64,6 +65,20 @@ func _talk() -> void:
 		await process_frame
 	print("VOICE_TEST flood sent %d" % (sequence - 1000))
 	await create_timer(1.0).timeout
+	# Pings and gestures during a run: five pings at once pass as one, nonsense is dropped.
+	game.request_expedition.rpc_id(1, game.expedition_id)
+	if not await _until(func(): return game.playing and game.slot >= 0, "the run"):
+		return
+	await create_timer(2.5).timeout
+	for i in 5:
+		game.ping_up.rpc_id(1, game.expedition_id, Vector3(0.05 * i, 0.8, 0.1), Vector3.UP)
+	game.ping_up.rpc_id(1, game.expedition_id, Vector3(1.0e9, 0.0, 0.0), Vector3.UP)
+	game.ping_up.rpc_id(1, game.expedition_id, Vector3(0.2, 0.8, 0.1), Vector3.ZERO)
+	game.gesture_up.rpc_id(1, game.expedition_id, 9, 0.0, 0.0)
+	game.gesture_up.rpc_id(1, game.expedition_id, 1, "left", 0.0)
+	await create_timer(0.5).timeout
+	game.send_gesture(2)
+	await create_timer(2.0).timeout
 	print("VOICE_TEST passed talker")
 	_finish()
 
@@ -83,7 +98,8 @@ func _listen() -> void:
 			flood[0] += 1
 		last_heard[0] = Time.get_ticks_msec()
 	)
-	print("VOICE_TEST listener ready")
+	print("VOICE_TEST listener ready ROOM_CODE=%s" % game.room_code)
+	_ready_with_coworker()
 	if not await _until(func(): return flood[0] > 0, "the talker's voice and flood"):
 		return
 	# The flood is over once nothing has arrived for a while.
@@ -101,8 +117,26 @@ func _listen() -> void:
 	if game.voice.remote_talking:
 		_fail("The coworker still shows as talking after the voice stopped")
 		return
-	print("VOICE_TEST passed listener speech=%d flood_passed=%d" % [speech.size(), flood[0]])
+	if not await _until(func(): return game.playing and game.slot >= 0, "the run"):
+		return
+	var counts: Dictionary = game.view.audio.counts
+	if not await _until(func(): return int(counts.get("gesture", 0)) > 0, "the coworker's ping and gesture"):
+		return
+	await create_timer(1.0).timeout
+	var pings := int(counts.get("ping", 0))
+	var gestures := int(counts.get("gesture", 0))
+	var bubble = game.view._bubbles[1 - game.slot]
+	if pings != 1 or gestures != 1 or bubble == null or bubble.text != "좋아!":
+		_fail("Expected one ping and one 좋아! gesture, got %d pings, %d gestures, bubble %s" % [pings, gestures, bubble.text if bubble != null else "none"])
+		return
+	print("VOICE_TEST passed listener speech=%d flood_passed=%d pings=%d gestures=%d" % [speech.size(), flood[0], pings, gestures])
 	_finish()
+
+## The listener presses ready once the talker is in; the run starts when the talker does too.
+func _ready_with_coworker() -> void:
+	while game.view._lobby_state[0] < 2:
+		await process_frame
+	game.request_expedition.rpc_id(1, game.expedition_id)
 
 func _finish() -> void:
 	game.leave_room()

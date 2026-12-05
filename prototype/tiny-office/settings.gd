@@ -7,10 +7,13 @@ const PATH := "user://settings.cfg"
 const ACTIONS := [
 	[&"forward", "앞으로", KEY_W], [&"back", "뒤로", KEY_S], [&"left", "왼쪽", KEY_A], [&"right", "오른쪽", KEY_D],
 	[&"jump", "점프", KEY_SPACE], [&"interact", "조작", KEY_E], [&"camera", "시점 바꾸기", KEY_V],
-	[&"talk", "누르고 말하기", KEY_T], [&"mute_mic", "마이크 끄기", KEY_M],
+	[&"talk", "누르고 말하기", KEY_T], [&"mute_mic", "마이크 끄기", KEY_M], [&"mute_mate", "동료 음소거", KEY_N],
+	[&"ping", "핑 찍기", -MOUSE_BUTTON_MIDDLE], [&"gesture", "손짓 고르기", KEY_R],
 ]
 ## Keys that stay fixed: Esc opens the menu, Tab shows the key strip.
 const RESERVED_KEYS := [KEY_ESCAPE, KEY_TAB]
+## A binding below zero is a mouse button. Left and right stay with the camera and menus.
+const MOUSE_BUTTONS := {MOUSE_BUTTON_MIDDLE: "휠 클릭", MOUSE_BUTTON_XBUTTON1: "마우스 4", MOUSE_BUTTON_XBUTTON2: "마우스 5"}
 
 var sensitivity := 1.0
 var invert_y := false
@@ -34,6 +37,17 @@ var voice_asked := false
 ## Audio devices by name; "Default" follows the system's choice.
 var input_device := "Default"
 var output_device := "Default"
+## Frame rate cap (0 = none) and vertical sync, which also holds frames to the monitor's rate.
+const FPS_CAPS := [30, 60, 120, 144, 0]
+var max_fps := 0
+var vsync := true
+## How big the in-run HUD is drawn, 0.6..1.4 of the standard size.
+var ui_scale := 1.0
+## Crosshair: 0 off, 1 dot, 2 cross, 3 ring; its size 0.5..2 and one of CROSSHAIR_COLORS.
+var crosshair := 1
+var crosshair_size := 1.0
+var crosshair_color := 0
+const CROSSHAIR_COLORS := [["흰색", Color("#ffffff")], ["노랑", Color("#ffd84a")], ["초록", Color("#6cf05a")], ["분홍", Color("#ff6fb5")]]
 ## Action -> physical keycode.
 var keys := default_keys()
 
@@ -45,6 +59,8 @@ static func default_keys() -> Dictionary:
 
 ## How a physical key is labelled on this keyboard layout, short enough for a keycap.
 static func key_label(physical: int) -> String:
+	if physical < 0:
+		return MOUSE_BUTTONS.get(-physical, "?")
 	var keycode := DisplayServer.keyboard_get_keycode_from_physical(physical) if DisplayServer.get_name() != "headless" else physical
 	if keycode == KEY_NONE:
 		keycode = physical
@@ -69,9 +85,18 @@ func apply_keys() -> void:
 		if not InputMap.has_action(name):
 			InputMap.add_action(name)
 		InputMap.action_erase_events(name)
-		var event := InputEventKey.new()
-		event.physical_keycode = int(keys.get(name, action[2]))
-		InputMap.action_add_event(name, event)
+		var binding := int(keys.get(name, action[2]))
+		if binding < 0:
+			var click := InputEventMouseButton.new()
+			click.button_index = -binding as MouseButton
+			InputMap.action_add_event(name, click)
+		else:
+			var event := InputEventKey.new()
+			event.physical_keycode = binding as Key
+			InputMap.action_add_event(name, event)
+
+static func bindable(binding: int) -> bool:
+	return (binding > 0 and not binding in RESERVED_KEYS) or (binding < 0 and MOUSE_BUTTONS.has(-binding))
 
 static func default_quality() -> int:
 	match RenderingServer.get_video_adapter_type():
@@ -99,12 +124,20 @@ func load_saved() -> void:
 	voice_volume = clampf(float(file.get_value("voice", "volume", voice_volume)), 0.0, 2.0)
 	voice_asked = bool(file.get_value("voice", "asked", voice_asked))
 	input_device = str(file.get_value("audio", "input_device", input_device))
+	max_fps = int(file.get_value("video", "max_fps", max_fps))
+	if not max_fps in FPS_CAPS:
+		max_fps = 0
+	vsync = bool(file.get_value("video", "vsync", vsync))
+	ui_scale = clampf(float(file.get_value("hud", "scale", ui_scale)), 0.6, 1.4)
+	crosshair = clampi(int(file.get_value("hud", "crosshair", crosshair)), 0, 3)
+	crosshair_size = clampf(float(file.get_value("hud", "crosshair_size", crosshair_size)), 0.5, 2.0)
+	crosshair_color = clampi(int(file.get_value("hud", "crosshair_color", crosshair_color)), 0, CROSSHAIR_COLORS.size() - 1)
 	output_device = str(file.get_value("audio", "output_device", output_device))
 	var used := {}
 	for action in ACTIONS:
 		var physical := int(file.get_value("keys", String(action[0]), action[2]))
 		# A broken or doubled entry falls back to the default rather than leaving an action unreachable.
-		if physical <= 0 or physical in RESERVED_KEYS or used.has(physical):
+		if not bindable(physical) or used.has(physical):
 			physical = action[2]
 		keys[action[0]] = physical
 		used[physical] = true
@@ -128,6 +161,12 @@ func save() -> void:
 	file.set_value("voice", "asked", voice_asked)
 	file.set_value("audio", "input_device", input_device)
 	file.set_value("audio", "output_device", output_device)
+	file.set_value("video", "max_fps", max_fps)
+	file.set_value("video", "vsync", vsync)
+	file.set_value("hud", "scale", ui_scale)
+	file.set_value("hud", "crosshair", crosshair)
+	file.set_value("hud", "crosshair_size", crosshair_size)
+	file.set_value("hud", "crosshair_color", crosshair_color)
 	for action in ACTIONS:
 		file.set_value("keys", String(action[0]), int(keys[action[0]]))
 	file.save(PATH)
@@ -142,6 +181,10 @@ func apply_system() -> void:
 		AudioServer.output_device = output
 	if DisplayServer.get_name() == "headless":
 		return
+	Engine.max_fps = max_fps
+	var sync := DisplayServer.VSYNC_ENABLED if vsync else DisplayServer.VSYNC_DISABLED
+	if DisplayServer.window_get_vsync_mode() != sync:
+		DisplayServer.window_set_vsync_mode(sync)
 	var mode := DisplayServer.window_get_mode()
 	var wanted := DisplayServer.WINDOW_MODE_FULLSCREEN if fullscreen else DisplayServer.WINDOW_MODE_WINDOWED
 	if (mode == DisplayServer.WINDOW_MODE_FULLSCREEN or mode == DisplayServer.WINDOW_MODE_EXCLUSIVE_FULLSCREEN) != fullscreen:

@@ -27,7 +27,8 @@ func _test() -> void:
 	# Drive the same input and interaction RPCs as PC clients, using snapshots for waypoints.
 	game.set_physics_process(false)
 	physics_frame.connect(_client_tick)
-	game.connect_room(arguments[3], int(arguments[0]), arguments[1])
+	# The primary or solo worker makes the room; the partner joins with the code passed on.
+	game.connect_room(arguments[3], int(arguments[0]), arguments[1], false, arguments[4] if arguments.size() > 4 else "")
 	if role != "partner":
 		if not await _until(func(): return game.view.screen == "lobby", "lobby"):
 			return
@@ -43,7 +44,7 @@ func _test() -> void:
 		if not await _climb_to_desk():
 			return
 		if role == "primary":
-			print("EXPEDITION_TEST checkpoint")
+			print("EXPEDITION_TEST checkpoint ROOM_CODE=%s" % game.room_code)
 			if not await _until(func(): return _shared()[1] == [true, true], "late partner seated"):
 				return
 
@@ -91,11 +92,13 @@ func _clip_departure(address: String, port: int, key: String) -> bool:
 		if not await _until(func(): return _progress().clip == game.slot, "partner carries clip"):
 			return false
 		await create_timer(0.35).timeout
+		# Leaving forgets the room; the partner comes back with the same code.
+		var code: String = game.room_code
 		game.leave_room()
 		await create_timer(0.65).timeout
 		snapshot.clear()
 		snapshot_expedition = -1
-		game.connect_room(address, port, key)
+		game.connect_room(address, port, key, false, code)
 		return await _until(func(): return _ready_state() and _at_checkpoint(), "clip holder rejoins")
 	if not await _until(func(): return _progress().clip == 1, "clip was collected"):
 		return false

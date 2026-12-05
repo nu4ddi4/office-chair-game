@@ -409,3 +409,5 @@ func place(at: Vector3) -> void:
 func _unhandled_input(event: InputEvent) -> void:
 	if joined and event.is_action_pressed("mute_mic"):
 		set_mic_muted(not mic_muted)
+	elif joined and event.is_action_pressed("mute_mate"):
+		coworker_muted = not coworker_muted

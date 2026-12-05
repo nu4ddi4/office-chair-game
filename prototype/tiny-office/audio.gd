@@ -20,6 +20,8 @@ const CUES := {
 	"leave": [700.0, 470.0, 0.16, 0.26],
 	"start": [480.0, 760.0, 0.22, 0.30],
 	"hover": [1900.0, 2300.0, 0.03, 0.10],
+	"ping": [1180.0, 1760.0, 0.13, 0.30],
+	"gesture": [640.0, 900.0, 0.10, 0.20],
 }
 
 ## Paper and rubber sounds for the UI. name: [seconds, amplitude, brightness 0..1, thump hertz]

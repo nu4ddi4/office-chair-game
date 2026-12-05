@@ -34,6 +34,8 @@ var talk := 0.0
 var headset: Node3D
 var _talk_shown := 0.0
 var _talk_nod: TalkNod
+var _arms: GestureArms
+var _gesture_yaw := 0.0
 var _mic_lamp: StandardMaterial3D
 var coyote = 0.0
 var jump_buffer = 0.0
@@ -113,6 +115,9 @@ func animate_runner(motion: Vector2, delta: float, visible_runner: bool) -> void
 
 	if motion.length_squared() > 0.01:
 		body_visual.rotation.y = lerp_angle(body_visual.rotation.y, atan2(-motion.x, -motion.y), minf(delta * 14, 1))
+	elif _arms.active():
+		# Standing still for a gesture: turn to face where the player was looking.
+		body_visual.rotation.y = lerp_angle(body_visual.rotation.y, _gesture_yaw, minf(delta * 12, 1))
 	var pace := minf(motion.length(), 1.0)
 	# Squash and stretch: a damped spring back to the rest scale.
 	squash_velocity += (-squash * 420.0 - squash_velocity * 22.0) * delta
@@ -196,6 +201,15 @@ func _headset_box(extent: Vector3, at: Vector3, material: Material) -> MeshInsta
 	headset.add_child(part)
 	return part
 
+## Plays a gesture (see GestureArms.Kind) facing `yaw`; pitch aims a pointing arm up or down.
+func gesture(kind: int, yaw: float, pitch: float) -> void:
+	if _arms == null:
+		return
+	_gesture_yaw = yaw
+	_arms.play(kind, pitch)
+	if kind == GestureArms.Kind.CHEER:
+		_kick(Vector3(-0.12, 0.2, -0.12))
+
 func show_headset(on: bool) -> void:
 	if headset != null:
 		headset.visible = on
@@ -247,6 +261,8 @@ func _build_visual(slot: int) -> void:
 	var skeleton: Skeleton3D = model.find_children("*", "Skeleton3D", true, false)[0]
 	_talk_nod = TalkNod.new()
 	skeleton.add_child(_talk_nod)
+	_arms = GestureArms.new()
+	skeleton.add_child(_arms)
 	_build_headset(skeleton, slot)
 
 	# Blob shadow straight below the runner, kept level and out of the body's rotation.
@@ -341,3 +357,77 @@ class TalkNod extends SkeletonModifier3D:
 		if _neck >= 0:
 			var bob := Quaternion(Vector3.RIGHT, sin(_t * 9.0) * 0.05 * amount)
 			skeleton.set_bone_pose_rotation(_neck, skeleton.get_bone_pose_rotation(_neck) * bob)
+
+
+## Arm poses for gestures, laid over the body animation and faded in and out. Each pose is a
+## direction for the upper arm and the forearm in skeleton space (the model faces +Z), so it
+## does not depend on how the rig's bones happen to be oriented.
+class GestureArms extends SkeletonModifier3D:
+	enum Kind { WAVE, POINT, THUMBS_UP, CHEER }
+	const LENGTH := [1.9, 1.6, 1.4, 1.6]
+	var kind := -1
+	var pitch := 0.0
+	var _t := 0.0
+	var _bones := {}
+	var _side := -1.0
+
+	func play(next: int, aim_pitch: float) -> void:
+		if next < 0 or next >= LENGTH.size():
+			return
+		kind = next
+		pitch = clampf(aim_pitch, -0.9, 0.9)
+		_t = 0.0
+
+	func active() -> bool:
+		return kind >= 0
+
+	func _process_modification_with_delta(delta: float) -> void:
+		var skeleton := get_skeleton()
+		if skeleton == null or kind < 0:
+			return
+		if _bones.is_empty():
+			for name in ["RightArm", "RightForeArm", "RightHand", "LeftArm", "LeftForeArm", "LeftHand"]:
+				_bones[name] = skeleton.find_bone(name)
+			if _bones["RightArm"] < 0 or _bones["LeftArm"] < 0:
+				kind = -1
+				return
+			_side = signf(skeleton.get_bone_global_rest(_bones["RightArm"]).origin.x)
+		_t += delta
+		var length: float = LENGTH[kind]
+		if _t >= length:
+			kind = -1
+			return
+		var weight := minf(smoothstep(0.0, 0.18, _t), 1.0 - smoothstep(length - 0.3, length, _t))
+		var up := Vector3.UP
+		var forward := Vector3.BACK  # +Z: the way the model faces
+		var out := Vector3(_side, 0, 0)
+		match kind:
+			Kind.WAVE:
+				_arm(skeleton, "Right", out * 0.6 + up * 0.8, up + out * 0.5 * sin(_t * 11.0), weight)
+			Kind.POINT:
+				var aim := forward * cos(pitch) + up * sin(pitch)
+				_arm(skeleton, "Right", aim + out * 0.12, aim, weight)
+			Kind.THUMBS_UP:
+				_arm(skeleton, "Right", forward * 0.6 - up * 0.5 + out * 0.3, up * 0.6 + forward * 0.8, weight)
+			Kind.CHEER:
+				var pump := sin(_t * 10.0) * 0.18
+				_arm(skeleton, "Right", up + out * (0.35 + pump), up + out * 0.15, weight)
+				_arm(skeleton, "Left", up - out * (0.35 + pump), up - out * 0.15, weight)
+
+	func _arm(skeleton: Skeleton3D, prefix: String, upper: Vector3, lower: Vector3, weight: float) -> void:
+		_aim(skeleton, _bones[prefix + "Arm"], _bones[prefix + "ForeArm"], upper, weight)
+		_aim(skeleton, _bones[prefix + "ForeArm"], _bones[prefix + "Hand"], lower, weight)
+
+	## Turns `bone` so the line to `child` points along `target`, blended by `weight`.
+	func _aim(skeleton: Skeleton3D, bone: int, child: int, target: Vector3, weight: float) -> void:
+		var pose := skeleton.get_bone_global_pose(bone)
+		var reach := skeleton.get_bone_global_pose(child).origin - pose.origin
+		if reach.length_squared() < 1e-10 or target.length_squared() < 1e-10:
+			return
+		var turn := Quaternion(reach.normalized(), target.normalized())
+		var wanted := Basis(turn) * pose.basis.orthonormalized()
+		var parent := skeleton.get_bone_parent(bone)
+		var parent_basis := skeleton.get_bone_global_pose(parent).basis.orthonormalized() if parent >= 0 else Basis()
+		var local := Quaternion((parent_basis.inverse() * wanted).orthonormalized())
+		var now := skeleton.get_bone_pose_rotation(bone)
+		skeleton.set_bone_pose_rotation(bone, now.slerp(local, weight))

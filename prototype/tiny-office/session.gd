@@ -6,6 +6,7 @@ const Run = preload("res://run.gd")
 const View = preload("res://view.gd")
 const ConnectHistory = preload("res://connect_history.gd")
 const Voice = preload("res://voice.gd")
+const Room = preload("res://room.gd")
 const PUBLIC_SERVER := "wss://tinyoffice.feentn.com/play"
 const PROTOCOL = "tiny-office-6"
 const Updates = preload("res://updates.gd")
@@ -22,22 +23,45 @@ const CHANNELS = 4
 const VOICE_MAX_BYTES = 200
 const VOICE_PACKETS_PER_SECOND = 150.0
 const VOICE_BURST = 30.0
+## Pings and gestures: how far a ping reaches, and how often each player may send one.
+const PING_REACH = 8.0
+const PING_GAP = 0.35
+const GESTURE_GAP = 0.9
+const GESTURES = 4
 const MAX_BUFFER = 48
-enum Phase { LOBBY, PLAYING, RESULT }
-
+## A server without a room key of its own is open: every copy of the game proves itself with this
+## shared one instead, and rooms are kept apart by their codes.
+const OPEN_KEY := "tiny-office-open-server"
+## Room codes: six letters and digits that cannot be mistaken for each other (no 0/O, 1/I/L).
+const CODE_LETTERS := "ABCDEFGHJKMNPQRSTUVWXYZ23456789"
+const CODE_LENGTH := 6
+const DEFAULT_MAX_ROOMS := 32
+## An emptied room waits this long for a player coming back before it closes.
+const ROOM_GRACE := 60.0
+## Wrong codes one connection may try before it is shown the door.
+const CODE_TRIES := 8
+## After a dropped connection the client keeps trying the same room for this long. A server that
+## has not noticed the drop yet still holds the old seat, so this outlasts its peer timeout.
+const REJOIN_SECONDS := 45.0
+const REJOIN_GAP := 2.0
+const REJOIN_ATTEMPT := 6.0
 signal expedition_finished(seconds: int, retries: int)
 
 var server_mode = false
 var office: Node3D
 var view: CanvasLayer
-var run
 var runners: Array = []
-var peer_ids: Array[int] = []
-var replay_ready: Array[int] = []
-var seats := [0, 0]
-var phase := Phase.LOBBY
-var elapsed := 0.0
 var room_key = ""
+## Server: code -> room, peer -> room, peer -> wrong codes tried, and how many rooms may run.
+var rooms: Dictionary = {}
+var peer_rooms: Dictionary = {}
+var code_misses: Dictionary = {}
+var max_rooms := DEFAULT_MAX_ROOMS
+var longest_step_usec := 0
+var server_frame := 0
+## Client: the room this client is in, and the code it asked for ("" makes a new room).
+var room_code := ""
+var pending_code := ""
 var auth_nonces: Dictionary = {}
 var update_base := ""
 var update_assets: Dictionary = {}
@@ -51,13 +75,9 @@ var auth_binding := PackedByteArray()
 var update_request: HTTPRequest
 var partial_path := ""
 var crypto = Crypto.new()
-var longest_step_usec = 0
 var slot = -1
 var expedition_id = 0
 var playing = false
-var server_frame = 0
-var incoming: Array = [{}, {}]
-var input_age = [0.0, 0.0]
 var received: Array = []
 var latest_state: Array = []
 var seen_respawns := 0
@@ -76,18 +96,31 @@ var client_history
 var pending_connect: Dictionary = {}
 var voice
 var voice_allowance: Dictionary = {}  # peer -> [packets left, last refill usec]
+var signal_times: Dictionary = {}  # "ping<peer>" / "gesture<peer>" -> last accepted msec
+var _last_ping_msec := -100000
+## The room this client was last let into, for rejoining after a drop.
+var _last_room: Dictionary = {}
+## Seconds of rejoining left; zero when not rejoining.
+var rejoin_left := 0.0
+var rejoin_tries := 0
+var _rejoin_wait := 0.0
+var _rejoin_attempt := 0.0
+## Input sequence -> send time, so the server's acknowledgement gives a round trip over WebSocket.
+var _sent_msec: Dictionary = {}
+var _ack_rtt := -1.0
 
 func _ready() -> void:
 	server_mode = OS.has_feature("dedicated_server") or "--server" in OS.get_cmdline_user_args()
-	office = Office.new()
-	add_child(office)
-	office.build(not server_mode)
 	multiplayer.peer_connected.connect(_peer_joined)
 	multiplayer.peer_disconnected.connect(_peer_left)
 	if server_mode:
 		Engine.max_fps = 60
 		_open_server()
 		return
+	# Each server room builds its own office; the client has the one it plays in.
+	office = Office.new()
+	add_child(office)
+	office.build(true)
 	client_history = ConnectHistory.new()
 	view = View.new()
 	add_child(view)
@@ -104,10 +137,15 @@ func _ready() -> void:
 		_keep_unreliable(1)
 		if not playing:
 			view.show_wait("방 정보를 받는 중입니다.")
-		request_room_status.rpc_id(1)
+		enter_room.rpc_id(1, pending_code)
 	)
-	multiplayer.connection_failed.connect(_connection_lost.bind("서버에 접속하지 못했습니다. 주소와 방 키를 확인해 주세요."))
-	multiplayer.server_disconnected.connect(_connection_lost.bind("서버 연결이 끝났습니다."))
+	multiplayer.connection_failed.connect(func() -> void:
+		if rejoin_left > 0.0:
+			_retry_rejoin()
+		else:
+			_connection_lost("서버에 접속하지 못했습니다. 주소와 방 키를 확인해 주세요.")
+	)
+	multiplayer.server_disconnected.connect(_server_dropped)
 
 func uses_public_server() -> bool:
 	return not OS.has_feature("editor")
@@ -152,11 +190,14 @@ func _open_server() -> void:
 		_boot_error("Cannot read " + path + ". Copy server.example.cfg and set a room key.")
 		return
 	room_key = str(config.get_value("server", "room_key", ""))
+	if room_key.is_empty():
+		room_key = OPEN_KEY
+	max_rooms = clampi(int(config.get_value("server", "max_rooms", DEFAULT_MAX_ROOMS)), 1, 1000)
 	var transport := str(config.get_value("server", "transport", "enet"))
 	var port = int(config.get_value("server", "port", DEFAULT_PORT))
 	var bind_address = str(config.get_value("server", "bind_address", "*"))
 	if not valid_key(room_key) or port < 1 or port > 65535:
-		_boot_error("Set a room key of 16–64 ASCII letters, digits, hyphens or underscores and a valid UDP port.")
+		_boot_error("Leave room_key empty for an open server or set 16–64 ASCII letters, digits, hyphens or underscores, and a valid UDP port.")
 		return
 	update_base = str(config.get_value("updates", "base_url", "")).rstrip("/")
 	var manifest := str(config.get_value("updates", "manifest", ""))
@@ -175,7 +216,7 @@ func _open_server() -> void:
 		"enet":
 			var enet := ENetMultiplayerPeer.new()
 			enet.set_bind_ip(bind_address)
-			err = enet.create_server(port, 2, CHANNELS)
+			err = enet.create_server(port, mini(max_rooms * 2 + 16, 4095), CHANNELS)
 			endpoint = enet
 		"websocket":
 			if bind_address != "127.0.0.1" and bind_address != "::1":
@@ -193,7 +234,7 @@ func _open_server() -> void:
 		_boot_error("Could not open %s port %d: %s" % [port_name, port, error_string(err)])
 		return
 	multiplayer.multiplayer_peer = endpoint
-	print("TINY_OFFICE_READY protocol=%s bind=%s %s=%d player_limit=2 physics_hz=%d" % [PROTOCOL, bind_address, port_name, port, Engine.physics_ticks_per_second])
+	print("TINY_OFFICE_READY protocol=%s bind=%s %s=%d player_limit=2 rooms=%d open=%s physics_hz=%d" % [PROTOCOL, bind_address, port_name, port, max_rooms, room_key == OPEN_KEY, Engine.physics_ticks_per_second])
 
 ## ENet's packet throttle drops a fixed share of unreliable packets once the round trip has
 ## wobbled, and the connection handshake alone is enough to trigger it: voice then lost three
@@ -209,6 +250,8 @@ func _keep_unreliable(id: int, enet: ENetMultiplayerPeer = null) -> void:
 	if link != null:
 		link.throttle_configure(250, 32, 0)
 		link.ping_interval(100)
+		# A dead link is noticed in at most 10 s instead of ENet's 30, so a rejoin finds its seat free.
+		link.set_timeout(32, 5000, 10000)
 
 func _boot_error(message: String) -> void:
 	printerr("TINY_OFFICE_SERVER: " + message)
@@ -222,10 +265,19 @@ func valid_key(value: String) -> bool:
 			return false
 	return true
 
-func connect_room(address: String, port: int, key: String, skip_offer := false) -> void:
+## Connects to a server and then makes a new room (empty code) or enters the room with `code`.
+## An empty key is for an open server: every copy of the game shares that one.
+func connect_room(address: String, port: int, key: String, skip_offer := false, code := "") -> void:
 	if uses_public_server():
 		address = PUBLIC_SERVER
 		port = 443
+	if key.strip_edges().is_empty():
+		key = OPEN_KEY
+	code = code.strip_edges()
+	if not code.is_empty() and clean_code(code).is_empty():
+		view.show_connect("방 코드는 영문과 숫자 6자리입니다.")
+		return
+	pending_code = clean_code(code)
 	var websocket := ConnectHistory.is_websocket(address)
 	if address.is_empty() or (not websocket and (port < 1 or port > 65535)) or not valid_key(key):
 		view.show_connect("서버 주소와 16~64자 방 키를 확인해 주세요.")
@@ -256,7 +308,7 @@ func connect_room(address: String, port: int, key: String, skip_offer := false) 
 	if err != OK:
 		view.show_connect("연결을 시작할 수 없습니다. " + error_string(err))
 		return
-	pending_connect = {"address": address, "port": port, "key": key}
+	pending_connect = {"address": address, "port": port, "key": key, "code": pending_code}
 	multiplayer.multiplayer_peer = endpoint
 	view.show_wait("서버에 연결하는 중입니다.")
 
@@ -332,7 +384,7 @@ func _authenticating(id: int) -> void:
 		websocket.get_peer(id).heartbeat_interval = 20
 	_keep_unreliable(id)
 	if server_mode:
-		if peer_ids.size() >= 2 or auth_nonces.size() >= 8:
+		if peer_rooms.size() >= max_rooms * 2 + 8 or auth_nonces.size() >= 16:
 			multiplayer.disconnect_peer.call_deferred(id)
 			return
 		var prefix := Updates.CHALLENGE_PREFIX.to_ascii_buffer()
@@ -346,81 +398,179 @@ func _auth_failed(id: int) -> void:
 		_client_auth_failed.call_deferred()
 
 func _client_auth_failed() -> void:
-	if view.screen == "wait":
+	if rejoin_left > 0.0:
+		_retry_rejoin()
+	elif view.screen == "wait":
 		_connection_lost("접속을 승인받지 못했습니다. 방 키와 게임 빌드를 확인해 주세요.")
 
+## A peer that passed the key check is not in any room yet: it asks to make one or names a code.
 func _peer_joined(id: int) -> void:
 	if not server_mode:
 		return
-	if peer_ids.size() >= 2:
-		multiplayer.disconnect_peer.call_deferred(id)
-		return
-	peer_ids.append(id)
-	print("TINY_OFFICE_JOIN players=%d" % peer_ids.size())
-	if phase == Phase.PLAYING:
-		var seat := seats.find(0)
-		seats[seat] = id
-		runners[seat].step_id = 0
-		runners[seat].jumps = 0
-		runners[seat].respawns = 0
-		_return_to_checkpoint(seat)
-		_send_room_status_to(id)
-	else:
-		for peer in peer_ids:
-			_send_room_status_to(peer)
+	print("TINY_OFFICE_JOIN players=%d" % multiplayer.get_peers().size())
 
 func _peer_left(id: int) -> void:
 	if not server_mode:
 		return
 	auth_nonces.erase(id)
 	voice_allowance.erase(id)
-	peer_ids.erase(id)
-	replay_ready.erase(id)
-	var seat := seats.find(id)
-	if seat >= 0:
-		seats[seat] = 0
-		if run != null:
-			run.release_clip(seat)
-	print("TINY_OFFICE_LEAVE players=%d" % peer_ids.size())
-	if peer_ids.is_empty():
-		phase = Phase.LOBBY
-		_clear_runners()
-		run = null
-		seats = [0, 0]
-	elif phase == Phase.RESULT:
-		_update_replay()
-	elif phase == Phase.LOBBY:
-		for peer in peer_ids:
-			_send_room_status_to(peer)
+	code_misses.erase(id)
+	signal_times.erase("ping%d" % id)
+	signal_times.erase("gesture%d" % id)
+	var room = peer_rooms.get(id)
+	peer_rooms.erase(id)
+	if room != null:
+		room.remove_peer(id)
+	print("TINY_OFFICE_LEAVE players=%d" % peer_rooms.size())
 
-func _send_room_status_to(id: int) -> void:
-	match phase:
-		Phase.LOBBY:
-			room_status.rpc_id(id, expedition_id, peer_ids.size())
-		Phase.PLAYING:
-			var seat := seats.find(id)
-			begin_expedition.rpc_id(id, expedition_id, seat, runners[seat].position, run.progress)
-		Phase.RESULT:
-			show_result.rpc_id(id, expedition_id, int(elapsed), run.progress.retries,
-				replay_ready.size(), peer_ids.size(), id in replay_ready)
-
-# A client can request status again after it finishes establishing its connection.
+## Makes a room (empty code) or enters the room with this code. A connection is in one room at most.
 @rpc("any_peer", "call_remote", "reliable")
-func request_room_status() -> void:
-	if not server_mode:
+func enter_room(code) -> void:
+	if not server_mode or not code is String:
 		return
 	var sender := multiplayer.get_remote_sender_id()
-	if sender in peer_ids:
-		_send_room_status_to(sender)
+	if peer_rooms.has(sender):
+		var current = peer_rooms[sender]
+		current.send_status_to(sender)
+		return
+	var room
+	if code.is_empty():
+		if rooms.size() >= max_rooms:
+			room_refused.rpc_id(sender, "서버의 방이 모두 찼습니다. 잠시 뒤 다시 시도해 주세요.")
+			return
+		room = _open_room()
+	else:
+		room = rooms.get(clean_code(code))
+		if room == null:
+			var misses: int = code_misses.get(sender, 0) + 1
+			code_misses[sender] = misses
+			room_refused.rpc_id(sender, "방 코드를 찾을 수 없습니다. 코드를 다시 확인해 주세요.")
+			if misses >= CODE_TRIES:
+				multiplayer.disconnect_peer.call_deferred(sender)
+			return
+		if room.full():
+			room_refused.rpc_id(sender, "방이 가득 찼습니다.")
+			return
+	peer_rooms[sender] = room
+	room_entered.rpc_id(sender, room.code)
+	room.add_peer(sender)
+	print("TINY_OFFICE_ROOM %s players=%d rooms=%d" % [room.code, room.peer_ids.size(), rooms.size()])
+
+## Uppercase, without the hyphen or spaces players may type.
+static func clean_code(code: String) -> String:
+	var result := ""
+	for character in code.to_upper():
+		if character in CODE_LETTERS:
+			result += character
+	return result if result.length() == CODE_LENGTH else ""
+
+## "K7P2QX" shown as "K7P-2QX".
+static func show_code(code: String) -> String:
+	return code if code.length() != CODE_LENGTH else code.substr(0, 3) + "-" + code.substr(3)
+
+func _open_room():
+	var code := ""
+	while code.is_empty() or rooms.has(code):
+		code = ""
+		var bytes := crypto.generate_random_bytes(CODE_LENGTH)
+		for value in bytes:
+			code += CODE_LETTERS[value % CODE_LETTERS.length()]
+	var room = Room.new()
+	room.name = "Room" + code
+	room.code = code
+	room.session = self
+	add_child(room)
+	rooms[code] = room
+	return room
+
+func _close_room(room) -> void:
+	rooms.erase(room.code)
+	print("TINY_OFFICE_ROOM_CLOSED %s rooms=%d" % [room.code, rooms.size()])
+	room.queue_free()
+
+@rpc("authority", "call_remote", "reliable")
+func room_entered(code: String) -> void:
+	room_code = code
+
+@rpc("authority", "call_remote", "reliable")
+func room_refused(reason: String) -> void:
+	_connection_lost(reason)
 
 func leave_room() -> void:
 	_connection_lost("연결을 종료했습니다.")
+
+## The server went quiet or closed the link. A client that was in a room tries to get back in:
+## the server keeps a run going for a player who returns, in the seat they left.
+func _server_dropped() -> void:
+	if rejoin_left > 0.0:
+		_retry_rejoin()
+		return
+	if _last_room.is_empty():
+		_connection_lost("서버 연결이 끝났습니다.")
+		return
+	_close_connection()
+	playing = false
+	suppress_input = false
+	_clear_runners()
+	rejoin_left = REJOIN_SECONDS
+	rejoin_tries = 0
+	_rejoin_wait = 0.5
+	_rejoin_attempt = 0.0
+	view.show_rejoin()
+
+## Drops the attempt in flight and waits a little before the next one.
+func _retry_rejoin() -> void:
+	_close_connection()
+	pending_connect.clear()
+	_rejoin_wait = REJOIN_GAP
+	_rejoin_attempt = 0.0
+	view.show_rejoin()
+
+func _step_rejoin(delta: float) -> void:
+	rejoin_left -= delta
+	if rejoin_left <= 0.0:
+		rejoin_left = 0.0
+		_connection_lost("서버에 다시 연결하지 못했습니다. 잠시 뒤 다시 접속해 주세요.")
+		return
+	if multiplayer.multiplayer_peer != null:
+		_rejoin_attempt += delta
+		if _rejoin_attempt > REJOIN_ATTEMPT and multiplayer.multiplayer_peer.get_connection_status() != MultiplayerPeer.CONNECTION_CONNECTED:
+			_retry_rejoin()
+		return
+	_rejoin_wait -= delta
+	if _rejoin_wait > 0.0:
+		return
+	rejoin_tries += 1
+	var room := _last_room
+	connect_room(str(room["address"]), int(room["port"]), str(room["key"]), true, str(room.get("code", "")))
+	if rejoin_left > 0.0:
+		view.show_rejoin()
+
+## How the link to the server is doing: round trip in ms and lost share, or {} when unknown.
+func link_quality() -> Dictionary:
+	var connection := multiplayer.multiplayer_peer
+	if connection == null or connection.get_connection_status() != MultiplayerPeer.CONNECTION_CONNECTED:
+		return {}
+	var enet := connection as ENetMultiplayerPeer
+	if enet != null:
+		var link := enet.get_peer(1)
+		if link == null:
+			return {}
+		return {"rtt": link.get_statistic(ENetPacketPeer.PEER_ROUND_TRIP_TIME),
+			"loss": link.get_statistic(ENetPacketPeer.PEER_PACKET_LOSS) / float(ENetPacketPeer.PACKET_LOSS_SCALE)}
+	# WebSocket rides on TCP: nothing is lost, and the round trip comes from acknowledged inputs.
+	return {"rtt": _ack_rtt, "loss": -1.0} if _ack_rtt >= 0.0 else {}
 
 ## A server only answers a connection it accepted, so that is when the room
 ## joins the recent list. Failed attempts are left out.
 func _remember_connection() -> void:
 	if voice != null:
 		voice.join()
+	if not server_mode and not pending_connect.is_empty():
+		_last_room = pending_connect.duplicate()
+	if not _last_room.is_empty() and not room_code.is_empty():
+		_last_room["code"] = room_code
+	rejoin_left = 0.0
 	if server_mode or client_history == null or pending_connect.is_empty():
 		return
 	client_history.remember(str(pending_connect["address"]), int(pending_connect["port"]), str(pending_connect["key"]))
@@ -436,6 +586,10 @@ func _close_connection() -> void:
 		multiplayer.multiplayer_peer = null
 
 func _connection_lost(message: String) -> void:
+	rejoin_left = 0.0
+	room_code = ""
+	_last_room.clear()
+	_ack_rtt = -1.0
 	_close_connection()
 	room_key = ""
 	playing = false
@@ -445,6 +599,7 @@ func _connection_lost(message: String) -> void:
 	view.show_connect(message)
 
 func _show_update(version: String, asset: Dictionary) -> void:
+	rejoin_left = 0.0
 	var reconnect := pending_connect.duplicate()
 	_close_connection()
 	pending_connect.clear()
@@ -459,7 +614,7 @@ func skip_update() -> void:
 	if pending_connect.is_empty() or update_required:
 		return
 	var room := pending_connect.duplicate()
-	connect_room(room.address, room.port, room.key, true)
+	connect_room(room.address, room.port, room.key, true, str(room.get("code", "")))
 
 func download_update() -> void:
 	if update_offer.is_empty() or update_request != null:
@@ -535,67 +690,22 @@ func _exit_tree() -> void:
 
 @rpc("any_peer", "call_remote", "reliable")
 func request_expedition(generation: int) -> void:
-	if not server_mode or generation != expedition_id or phase == Phase.PLAYING:
+	if not server_mode:
 		return
 	var sender := multiplayer.get_remote_sender_id()
-	if sender not in peer_ids:
-		return
-	if phase == Phase.LOBBY:
-		_start_expedition()
-	elif sender not in replay_ready:
-		replay_ready.append(sender)
-		_update_replay()
+	var room = peer_rooms.get(sender)
+	if room != null:
+		room.request_expedition(sender, generation)
 
-func _update_replay() -> void:
-	if replay_ready.size() == peer_ids.size():
-		_start_expedition()
-	else:
-		for peer in peer_ids:
-			_send_room_status_to(peer)
-
-func _start_expedition() -> void:
-	expedition_id += 1
-	replay_ready.clear()
-	elapsed = 0.0
-	server_frame = 0
-	longest_step_usec = 0
-	phase = Phase.PLAYING
-	seats = _assign_seats()
-	incoming = [{}, {}]
-	input_age = [0.0, 0.0]
-	run = Run.new()
-	_spawn_runners(false)
-	Run.apply_layout(office, run.progress)
-	for peer in peer_ids:
-		_send_room_status_to(peer)
-
-func _assign_seats() -> Array:
-	var assigned := [0, 0]
-	for i in range(assigned.size()):
-		if seats[i] != 0 and seats[i] in peer_ids:
-			assigned[i] = seats[i]
-	for peer in peer_ids:
-		if peer in assigned:
-			continue
-		var free := assigned.find(0)
-		if free < 0:
-			break
-		assigned[free] = peer
-	return assigned
-
-func _spawn_runners(graphics: bool) -> void:
+func _spawn_runners() -> void:
 	_clear_runners()
 	for i in range(2):
 		var runner = Runner.new()
 		add_child(runner)
-		runner.configure(i, graphics)
+		runner.configure(i, true)
 		runner.show_headset(voice != null and voice.available)
-		runner.position = _spawn_point(i)
+		runner.position = Office.START + Vector3(0, 0, -0.08 + i * 0.16)
 		runners.append(runner)
-
-func _spawn_point(seat: int) -> Vector3:
-	var origin: Vector3 = Office.CHECKPOINT if server_mode and run != null and run.progress.checkpoint else Office.START
-	return origin + Vector3(0, 0, -0.08 + seat * 0.16)
 
 func _clear_runners() -> void:
 	for runner in runners:
@@ -606,13 +716,28 @@ func _clear_runners() -> void:
 	latest_state.clear()
 	history.clear()
 
+## The lobby: how many are in, who is ready (in join order) and which of them is this client.
 @rpc("authority", "call_remote", "reliable")
-func room_status(generation: int, participants: int) -> void:
+func room_status(generation: int, participants: int, ready, own: int) -> void:
 	_remember_connection()
 	expedition_id = generation
 	playing = false
 	_clear_runners()
-	view.show_lobby(participants)
+	var flags: Array = []
+	if ready is Array:
+		for value in ready.slice(0, 2):
+			flags.append(value == true)
+	view.show_lobby(participants, flags, own)
+
+## Takes back a ready press in the lobby or on the result sheet.
+@rpc("any_peer", "call_remote", "reliable")
+func cancel_ready(generation: int) -> void:
+	if not server_mode:
+		return
+	var sender := multiplayer.get_remote_sender_id()
+	var room = peer_rooms.get(sender)
+	if room != null:
+		room.cancel_ready(sender, generation)
 
 @rpc("authority", "call_remote", "reliable")
 func begin_expedition(id: int, assignment: int, at: Vector3, progress: Dictionary) -> void:
@@ -622,12 +747,13 @@ func begin_expedition(id: int, assignment: int, at: Vector3, progress: Dictionar
 	expedition_id = id
 	slot = assignment
 	seq = 0
+	_sent_msec.clear()
 	jump_count = 0
 	seen_respawns = 0
 	suppress_input = false
 	camera_yaw = -PI / 2.0
 	camera_pitch = 0.08
-	_spawn_runners(true)
+	_spawn_runners()
 	runners[slot].position = at
 	remote_position = at
 	remote_direction = Vector2.ZERO
@@ -652,38 +778,104 @@ func show_result(id: int, seconds: int, retries: int, ready: int, participants: 
 	view.update_replay(ready, participants, own_ready)
 	expedition_finished.emit(seconds, retries)
 
+## Pings where the crosshair points: on the client right away, for the coworker via the server.
+func _ping() -> void:
+	var now := Time.get_ticks_msec()
+	if now - _last_ping_msec < int(PING_GAP * 1000.0) or slot < 0:
+		return
+	var eye: Vector3 = view.camera.global_position
+	var ray := PhysicsRayQueryParameters3D.create(eye, eye - view.camera.global_basis.z * PING_REACH, 1)
+	var hit := get_world_3d().direct_space_state.intersect_ray(ray)
+	if hit.is_empty():
+		return
+	_last_ping_msec = now
+	view.show_ping(slot, hit.position, hit.normal)
+	ping_up.rpc_id(1, expedition_id, hit.position, hit.normal)
+
+## A gesture picked on the wheel: played on your own worker, then sent to the coworker.
+func send_gesture(kind: int) -> void:
+	if slot < 0 or slot >= runners.size() or not playing:
+		return
+	runners[slot].gesture(kind, camera_yaw, camera_pitch)
+	view.show_gesture(slot, kind)
+	gesture_up.rpc_id(1, expedition_id, kind, camera_yaw, camera_pitch)
+
+## Pings and gestures are only passed on: in the room, during a run, from a seated player, at a
+## sane rate and with values that make sense. Nothing in the run depends on them.
+func _signal_sender(id: int, kind: String, gap: float):
+	if not server_mode:
+		return null
+	var sender := multiplayer.get_remote_sender_id()
+	var room = peer_rooms.get(sender)
+	if room == null or room.playing_seat(sender, id) < 0:
+		return null
+	var key := "%s%d" % [kind, sender]
+	var now := Time.get_ticks_msec()
+	if now - int(signal_times.get(key, -100000)) < int(gap * 1000.0):
+		return null
+	signal_times[key] = now
+	return room
+
+@rpc("any_peer", "call_remote", "reliable")
+func ping_up(id: int, at, facing) -> void:
+	if not at is Vector3 or not at.is_finite() or absf(at.x) > 20.0 or absf(at.y) > 20.0 or absf(at.z) > 20.0:
+		return
+	if not facing is Vector3 or not facing.is_finite() or facing.length_squared() < 0.25 or facing.length_squared() > 4.0:
+		return
+	var room = _signal_sender(id, "ping", PING_GAP * 0.8)
+	if room == null:
+		return
+	var sender := multiplayer.get_remote_sender_id()
+	var seat: int = room.seats.find(sender)
+	for peer in room.peer_ids:
+		if peer != sender:
+			ping_down.rpc_id(peer, id, seat, at, facing.normalized())
+
+## `facing` is the surface direction where the ping landed: up on a desk, sideways on a wall.
+@rpc("authority", "call_remote", "reliable")
+func ping_down(id: int, seat: int, at, facing) -> void:
+	if playing and id == expedition_id and seat != slot and at is Vector3 and at.is_finite() and facing is Vector3 and facing.is_finite():
+		view.show_ping(seat, at, facing)
+
+@rpc("any_peer", "call_remote", "reliable")
+func gesture_up(id: int, kind: int, yaw, pitch) -> void:
+	if kind < 0 or kind >= GESTURES or not yaw is float or not pitch is float or not is_finite(yaw) or not is_finite(pitch):
+		return
+	var room = _signal_sender(id, "gesture", GESTURE_GAP)
+	if room == null:
+		return
+	var sender := multiplayer.get_remote_sender_id()
+	var seat: int = room.seats.find(sender)
+	for peer in room.peer_ids:
+		if peer != sender:
+			gesture_down.rpc_id(peer, id, seat, kind, yaw, clampf(pitch, -1.5, 1.5))
+
+@rpc("authority", "call_remote", "reliable")
+func gesture_down(id: int, seat: int, kind: int, yaw, pitch) -> void:
+	if not playing or id != expedition_id or seat == slot or seat < 0 or seat >= runners.size():
+		return
+	if kind < 0 or kind >= GESTURES or not yaw is float or not pitch is float:
+		return
+	runners[seat].gesture(kind, yaw, pitch)
+	view.show_gesture(seat, kind)
+
 @rpc("any_peer", "call_remote", "reliable")
 func interact(id: int) -> void:
-	if not server_mode or phase != Phase.PLAYING or id != expedition_id:
+	if not server_mode:
 		return
-	var seat := seats.find(multiplayer.get_remote_sender_id())
-	if seat < 0:
-		return
-	var positions := _runner_positions()
-	var action: int = run.interact(seat, positions[seat], _team_on_shelf(positions, _active_seats()))
-	if action == Run.Action.STOP:
-		_finish_expedition()
-	elif action != Run.Action.NONE and action != Run.Action.WAIT_TEAM:
-		Run.apply_layout(office, run.progress)
+	var sender := multiplayer.get_remote_sender_id()
+	var room = peer_rooms.get(sender)
+	if room != null:
+		room.interact(sender, id)
 
 @rpc("any_peer", "call_remote", "unreliable_ordered", INPUT_CHANNEL)
 func inputs(id: int, commands: Array) -> void:
-	if not server_mode or phase != Phase.PLAYING or id != expedition_id or commands.size() > 4:
+	if not server_mode:
 		return
-	var who := seats.find(multiplayer.get_remote_sender_id())
-	if who < 0:
-		return
-	var ack: int = runners[who].step_id
-	for command in commands:
-		if typeof(command) != TYPE_ARRAY or command.size() != 3:
-			continue
-		if typeof(command[0]) != TYPE_INT or typeof(command[1]) != TYPE_VECTOR2 or typeof(command[2]) != TYPE_INT:
-			continue
-		if command[0] <= ack or command[0] > ack + 180 or not command[1].is_finite():
-			continue
-		if command[2] < 0 or command[2] > command[0] or incoming[who].size() >= MAX_BUFFER:
-			continue
-		incoming[who][command[0]] = [command[0], command[1].limit_length(), command[2]]
+	var sender := multiplayer.get_remote_sender_id()
+	var room = peer_rooms.get(sender)
+	if room != null:
+		room.inputs(sender, id, commands, MAX_BUFFER)
 
 @rpc("authority", "call_remote", "unreliable_ordered", STATE_CHANNEL)
 func state(id: int, bodies: Array, shared: Array) -> void:
@@ -697,9 +889,10 @@ func voice_up(packet) -> void:
 	if not server_mode or not packet is PackedByteArray:
 		return
 	var sender := multiplayer.get_remote_sender_id()
-	if sender not in peer_ids or packet.size() < 3 or packet.size() > VOICE_MAX_BYTES or not _voice_allowed(sender):
+	var room = peer_rooms.get(sender)
+	if room == null or packet.size() < 3 or packet.size() > VOICE_MAX_BYTES or not _voice_allowed(sender):
 		return
-	for peer in peer_ids:
+	for peer in room.peer_ids:
 		if peer != sender:
 			voice_down.rpc_id(peer, packet)
 
@@ -727,86 +920,25 @@ func _state_shape_ok(bodies: Array, shared: Array) -> bool:
 	return true
 
 func _physics_process(delta: float) -> void:
-	if server_mode and phase == Phase.PLAYING:
+	if server_mode:
 		_server_step(delta)
 	elif playing:
 		_client_step(delta)
 
-func _runner_positions() -> Array:
-	return runners.map(func(actor): return actor.position)
-
-func _active_seats() -> Array:
-	return seats.map(func(id): return id != 0)
-
-func _team_on_shelf(positions: Array, active: Array) -> bool:
-	return Run.all_on_shelf(positions, active, _grounded_seats())
-
-func _grounded_seats() -> Array:
-	return runners.map(func(actor): return actor.grounded)
-
-func _return_to_checkpoint(seat: int) -> void:
-	var actor = runners[seat]
-	actor.place_at(_spawn_point(seat))
-	incoming[seat].clear()
-	input_age[seat] = 0.0
-
+## Every room's tick, then rooms that stayed empty past the grace period close.
 func _server_step(delta: float) -> void:
-	var started_usec = Time.get_ticks_usec()
-	elapsed += delta
-	for i in range(seats.size()):
-		if seats[i] == 0:
-			continue
-		var actor = runners[i]
-		var jump_now := false
-		var queued: Dictionary = incoming[i]
-		if not queued.is_empty():
-			# Each packet repeats recent commands. Use the newest input for this tick;
-			# cumulative jump counts still carry a press from a superseded command.
-			var sequence: int = queued.keys().max()
-			var command: Array = queued[sequence]
-			queued.clear()
-			actor.step_id = sequence
-			actor.direction = command[1]
-			jump_now = command[2] > actor.jumps
-			actor.jumps = maxi(actor.jumps, command[2])
-			input_age[i] = 0.0
-		else:
-			input_age[i] += delta
-			if input_age[i] > 0.15:
-				actor.direction = Vector2.ZERO
-		actor.move_input(actor.direction, jump_now, delta)
-		if actor.position.y < Run.DROP_HEIGHT:
-			run.release_clip(i)
-			_return_to_checkpoint(i)
-			actor.respawns += 1
-	var active := _active_seats()
-	var previous_chase: int = run.progress.chase
-	if run.tick(delta, _runner_positions(), active, _grounded_seats()):
-		for i in range(seats.size()):
-			if active[i]:
-				_return_to_checkpoint(i)
-				runners[i].respawns += 1
-	if previous_chase != run.progress.chase:
-		Run.apply_layout(office, run.progress)
-	server_frame += 1
-	if server_frame % 3 == 0:
-		var bodies := []
-		for actor in runners:
-			bodies.append([actor.position, actor.velocity, actor.direction, actor.grounded, actor.step_id, actor.jumps, actor.respawns])
-		var shared := [run.progress, active, int(elapsed), _team_on_shelf(_runner_positions(), active)]
-		for id in seats:
-			if id != 0:
-				state.rpc_id(id, expedition_id, bodies, shared)
+	var started_usec := Time.get_ticks_usec()
+	for room in rooms.values():
+		room.step(delta)
+		if room.peer_ids.is_empty():
+			room.empty_for += delta
+			if room.empty_for > ROOM_GRACE:
+				_close_room(room)
 	longest_step_usec = maxi(longest_step_usec, Time.get_ticks_usec() - started_usec)
+	server_frame += 1
 	if server_frame % 600 == 0:
-		print("TINY_OFFICE_TICK max_ms=%.2f budget_ms=16.67" % (longest_step_usec / 1000.0))
+		print("TINY_OFFICE_TICK max_ms=%.2f budget_ms=16.67 rooms=%d" % [longest_step_usec / 1000.0, rooms.size()])
 		longest_step_usec = 0
-
-func _finish_expedition() -> void:
-	phase = Phase.RESULT
-	print("TINY_OFFICE_EXPEDITION seconds=%d retries=%d" % [int(elapsed), run.progress.retries])
-	for peer in peer_ids:
-		_send_room_status_to(peer)
 
 func _client_step(delta: float) -> void:
 	if not received.is_empty():
@@ -826,6 +958,9 @@ func _client_step(delta: float) -> void:
 	actor.jumps = jump_count
 	actor.direction = axis
 	history.append([seq, axis, jump_count])
+	_sent_msec[seq] = Time.get_ticks_msec()
+	if _sent_msec.size() > 240:
+		_sent_msec.erase(seq - 240)
 	if history.size() > MAX_BUFFER:
 		history.pop_front()
 	inputs.rpc_id(1, expedition_id, history.slice(maxi(0, history.size() - 4)))
@@ -839,6 +974,9 @@ func _apply_state(delta: float) -> void:
 	var remote: Array = bodies[1 - slot]
 	var progress: Dictionary = shared[0]
 	var changed_position: bool = own[6] != seen_respawns
+	if _sent_msec.has(own[4]):
+		var sample := float(Time.get_ticks_msec() - int(_sent_msec[own[4]]))
+		_ack_rtt = sample if _ack_rtt < 0.0 else lerpf(_ack_rtt, sample, 0.1)
 	var previous: Dictionary = latest_state[0] if not latest_state.is_empty() else {}
 	if changed_position:
 		_show_respawn(actor, own[0], own[6], progress, previous)
@@ -893,6 +1031,8 @@ func _process(delta: float) -> void:
 	if server_mode:
 		return
 	view.tick(delta)
+	if rejoin_left > 0.0:
+		_step_rejoin(delta)
 	if not playing:
 		if voice != null:
 			voice.place(view.camera.global_position)
@@ -942,5 +1082,7 @@ func _unhandled_input(event: InputEvent) -> void:
 		var tilt: float = -turn if view.settings.invert_y else turn
 		camera_yaw -= event.relative.x * turn
 		camera_pitch = clampf(camera_pitch - event.relative.y * tilt, -1.23, 0.95)
+	elif event.is_action_pressed("ping"):
+		_ping()
 	elif event.is_action_pressed("interact"):
 		interact.rpc_id(1, expedition_id)
