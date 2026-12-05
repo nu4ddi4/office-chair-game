@@ -25,7 +25,7 @@ func _test() -> void:
 		_fail("A fresh profile has to opt in to microphone input")
 		return
 	game.view.show_settings("connect", "voice")
-	if game.voice.monitoring or game.voice._mic_open or game.view.form.find_child("TestMic") == null:
+	if game.voice.monitoring or game.voice._mic_open or game.view.form.find_child("TestMic", true, false) == null:
 		_fail("The voice settings opened the microphone without a test button press")
 		return
 	# The listener makes the room; the talker joins it with the code the harness passes on.
