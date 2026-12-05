@@ -200,9 +200,7 @@ func _quiet(swapped: bool) -> bool:
 		if not await _until(func(): return _progress().turned, "turn board without clip"):
 			return false
 	if role == "solo" or not turns_board:
-		if not await _move(Vector3(Office.BOARD_NOTCH.x, Office.DESK_TOP, -0.08)):
-			return false
-		if not await _move(Office.BOARD_NOTCH):
+		if not await _approach_notch():
 			return false
 		if not await _until(func(): return _progress().turned, "board ready at notch"):
 			return false
@@ -216,10 +214,7 @@ func _quiet(swapped: bool) -> bool:
 		if not game.playing:
 			_fail("The stop button finished before both players reached the shelf")
 			return false
-	if turns_board and role != "solo":
-		if not await _move(Vector3(Office.BOARD_NOTCH.x, Office.DESK_TOP, -0.08)):
-			return false
-	if not await _move(Office.BOARD_NOTCH):
+	if turns_board and role != "solo" and not await _approach_notch():
 		return false
 
 	if not await _move(Vector3(1.014, 0.43, Office.QUIET_Z)):
@@ -236,6 +231,13 @@ func _quiet(swapped: bool) -> bool:
 		_fail("The quiet route triggered a chase")
 		return false
 	return await _reach_button()
+
+func _approach_notch() -> bool:
+	if not await _move(Vector3(0.10, Office.DESK_TOP, -0.08)):
+		return false
+	if not await _move(Vector3(0.10, Office.DESK_TOP, Office.QUIET_Z)):
+		return false
+	return await _move(Office.BOARD_NOTCH)
 
 func _loud() -> bool:
 	if not await _move(TRAY_APPROACH):
